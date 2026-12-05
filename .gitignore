@@ -1,0 +1,40 @@
+# Gradle and Android Studio
+.gradle/
+**/.gradle/
+**/build/
+**/local.properties
+**/captures/
+**/.externalNativeBuild/
+**/.cxx/
+
+# Node, Vite, Electron packaging
+**/node_modules/
+**/dist/
+**/dist-electron/
+**/release/
+**/out/
+
+# Generated packages, signing materials, and local secrets
+*.apk
+*.aab
+*.exe
+*.jks
+*.keystore
+*.p12
+*.pfx
+.env
+.env.*
+!.env.example
+
+# Prohibited source binaries
+*.png
+*.webp
+*.ico
+gradle-wrapper.jar
+**/gradle-wrapper.jar
+
+# IDE and OS files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

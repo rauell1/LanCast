@@ -1,0 +1,54 @@
+{
+  "name": "lancast-windows",
+  "version": "1.0.0",
+  "description": "Local Wi-Fi screen and audio casting sender for LanCast TV",
+  "license": "MIT",
+  "author": "LanCast contributors",
+  "main": "dist-electron/electron/main.js",
+  "scripts": {
+    "dev": "concurrently -k \"vite --host 0.0.0.0\" \"tsc -p electron/tsconfig.json --watch\" \"wait-on http://127.0.0.1:5173 dist-electron/electron/main.js && electron .\"",
+    "build": "tsc -p electron/tsconfig.json && vite build",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p electron/tsconfig.json --noEmit",
+    "test": "vitest run",
+    "dist:win": "npm run build && electron-builder --win portable nsis",
+    "package:win": "npm run dist:win"
+  },
+  "dependencies": {
+    "multicast-dns": "7.2.5",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "devDependencies": {
+    "@types/multicast-dns": "7.2.4",
+    "@types/node": "22.20.7",
+    "@types/react": "18.3.32",
+    "@types/react-dom": "18.3.7",
+    "@vitejs/plugin-react": "6.3.1",
+    "concurrently": "10.1.0",
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0",
+    "typescript": "7.0.2",
+    "vite": "8.4.1",
+    "vitest": "5.1.2",
+    "wait-on": "9.5.1"
+  },
+  "build": {
+    "appId": "com.lancast.sender",
+    "productName": "LanCast",
+    "asar": true,
+    "directories": { "output": "release" },
+    "files": ["dist/**/*", "dist-electron/**/*", "package.json"],
+    "win": {
+      "target": ["portable", "nsis"],
+      "artifactName": "LanCast-Windows-${target}-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "artifactName": "LanCast-Windows-Setup-${version}.${ext}"
+    },
+    "portable": { "artifactName": "LanCast-Windows-Portable-${version}.${ext}" }
+  }
+}

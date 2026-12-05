@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">LanCast TV</string>
+    <string name="update_title">Check for updates</string>
+    <string name="tv_banner_description">LanCast screen and audio receiver</string>
+</resources>
