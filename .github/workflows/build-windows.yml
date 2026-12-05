@@ -1,0 +1,42 @@
+name: Build Windows Sender
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows 10/11 · Electron
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: windows-sender/package-lock.json
+      - name: Install dependencies
+        working-directory: windows-sender
+        run: npm ci
+      - name: Type check
+        working-directory: windows-sender
+        run: npm run typecheck
+      - name: Run tests
+        working-directory: windows-sender
+        run: npm test
+      - name: Package portable EXE and NSIS installer
+        working-directory: windows-sender
+        run: npm run dist:win
+      - name: Upload Windows packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: lancast-windows
+          path: windows-sender/release/*.exe
+          if-no-files-found: error
+          retention-days: 14
