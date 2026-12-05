@@ -20,7 +20,7 @@ import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.NetworkInterface
 
-class NsdBroadcaster(context: Context, private val onStatus: (String) -> Unit) {
+class NsdBroadcaster(context: Context, private val receiverId: String, private val onStatus: (String) -> Unit) {
     private val appContext = context.applicationContext
     private val nsdManager = appContext.getSystemService(Context.NSD_SERVICE) as NsdManager
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -45,6 +45,10 @@ class NsdBroadcaster(context: Context, private val onStatus: (String) -> Unit) {
             serviceName = "LanCast-${Build.MODEL.take(32)}"
             serviceType = SERVICE_TYPE
             port = CastReceiverServer.PORT
+            try {
+                setAttribute("id", receiverId)
+                setAttribute("proto", "2")
+            } catch (_: Exception) { }
         }
         val listener = object : NsdManager.RegistrationListener {
             override fun onServiceRegistered(serviceInfo: NsdServiceInfo) { onStatus("LAN discovery active") }
@@ -83,6 +87,8 @@ class NsdBroadcaster(context: Context, private val onStatus: (String) -> Unit) {
         val payload = JSONObject()
             .put("service", "lancast")
             .put("version", 1)
+            .put("protocol", 2)
+            .put("id", receiverId)
             .put("name", "LanCast ${Build.MODEL.take(32)}")
             .put("ip", address.hostAddress)
             .put("port", CastReceiverServer.PORT)

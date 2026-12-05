@@ -28,4 +28,12 @@ class PairingPinManagerTest {
         repeat(5) { assertFalse(manager.verify(wrong)) }
         assertTrue(manager.remainingLockoutMs() > 0L)
     }
+
+    @Test fun failedSpakeConfirmationsAlsoLockPairing() {
+        val manager = PairingPinManager()
+        assertFalse(manager.isLocked())
+        repeat(5) { manager.recordFailure() }
+        assertTrue(manager.isLocked())
+        assertFalse(manager.verify(manager.currentPin))
+    }
 }

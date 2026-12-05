@@ -20,10 +20,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Set up Gradle 8.7
+      - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.7'
       - name: Validate signing secrets and prepare keystore
         id: signing
         shell: bash
@@ -53,8 +51,11 @@ jobs:
         run: |
           set -euo pipefail
           VERSION_NAME="${RELEASE_TAG#v}"
-          VERSION_CODE="$RUN_NUMBER"
-          gradle --no-daemon clean :app:testDebugUnitTest :app:assembleRelease \
+          # versionCode = major * 10000 + minor * 100 + patch, so every release installs over the previous one.
+          IFS=. read -r MAJOR MINOR PATCH <<< "${VERSION_NAME%%-*}"
+          VERSION_CODE=$(( MAJOR * 10000 + MINOR * 100 + PATCH ))
+          echo "Building LanCast TV $VERSION_NAME (versionCode $VERSION_CODE, run $RUN_NUMBER)"
+          ./gradlew --no-daemon clean :app:testDebugUnitTest :app:assembleRelease \
             -PlancastVersionName="$VERSION_NAME" \
             -PlancastVersionCode="$VERSION_CODE"
       - name: Rename signed APKs
@@ -94,6 +95,10 @@ jobs:
         run: |
           npm run typecheck
           npm test
+      - name: Match the app version to the release tag
+        working-directory: windows-sender
+        shell: bash
+        run: npm pkg set version="${GITHUB_REF_NAME#v}"
       - name: Package portable EXE and NSIS installer
         working-directory: windows-sender
         run: npm run dist:win
@@ -133,6 +138,7 @@ jobs:
         with:
           name: LanCast ${{ github.ref_name }}
           generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
           files: release-assets/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

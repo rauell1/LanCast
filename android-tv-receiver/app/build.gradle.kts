@@ -11,9 +11,9 @@ android {
     defaultConfig {
         applicationId = "com.lancast.tv"
         minSdk = 22
-        targetSdk = 34
-        versionCode = providers.gradleProperty("lancastVersionCode").orNull?.toIntOrNull() ?: 1
-        versionName = providers.gradleProperty("lancastVersionName").orNull ?: "1.0.0"
+        targetSdk = 35
+        versionCode = providers.gradleProperty("lancastVersionCode").orNull?.toIntOrNull() ?: 2
+        versionName = providers.gradleProperty("lancastVersionName").orNull ?: "1.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "GITHUB_REPOSITORY", "\"rauell1/LanCast\"")
     }
@@ -61,6 +61,10 @@ android {
         }
     }
 
+    packaging {
+        resources.excludes += setOf("META-INF/versions/9/OSGI-INF/MANIFEST.MF")
+    }
+
     testOptions { unitTests.isIncludeAndroidResources = true }
 }
 
@@ -71,7 +75,10 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.bundles.compose)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.bouncycastle.prov)
     debugImplementation(libs.androidx.compose.ui.tooling)
     testImplementation(libs.junit)
+    // The real org.json, so unit tests can exercise the pairing handshake off-device.
+    testImplementation(libs.org.json)
     androidTestImplementation(libs.androidx.test.ext.junit)
 }

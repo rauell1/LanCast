@@ -3,11 +3,17 @@ import { DeviceScanner } from "./components/DeviceScanner";
 import { DrmTroubleshooter } from "./components/DrmTroubleshooter";
 import { SourcePicker } from "./components/SourcePicker";
 import { StreamSettingsPanel } from "./components/StreamSettings";
+import { AdaptiveBitrateController } from "./adaptiveBitrate";
+import { codecLabel } from "./codecs";
 import { startCapture, type CaptureSession } from "./encoder";
-import type { AdbDevice, CaptureSource, CastStatus, ReceiverDevice, StreamSettings } from "./types";
+import type { AdbDevice, CaptureSource, CastStatus, ReceiverDevice, RemoteAction, StreamSettings, TrustedReceiver } from "./types";
 
-const initialSettings: StreamSettings = { resolution: 720, fps: 30, bitrateMbps: 5, lowLatency: true, systemAudio: true };
-const initialStatus: CastStatus = { connected: false, paired: false, message: "Find a TV to get started", latencyMs: null, backPressure: false };
+const initialSettings: StreamSettings = { resolution: 720, fps: 30, bitrateMbps: 5, lowLatency: true, systemAudio: true, adaptive: true, codec: "auto" };
+const initialStatus: CastStatus = {
+  connected: false, paired: false, message: "Find a TV to get started", latencyMs: null, backPressure: false,
+  reconnecting: false, epoch: 0, receiverId: null, receiverName: null, trusted: false, codecs: [],
+};
+const REMOTE_BITRATE_STEP_MBPS = 2;
 
 export default function App() {
   const [devices, setDevices] = useState<ReceiverDevice[]>([]);
@@ -24,8 +30,21 @@ export default function App() {
   const [captureReady, setCaptureReady] = useState(false);
   const [casting, setCasting] = useState(false);
   const [notice, setNotice] = useState("");
+  const [trusted, setTrusted] = useState<TrustedReceiver[]>([]);
+  const [remember, setRemember] = useState(true);
+  const [liveBitrate, setLiveBitrate] = useState<number | null>(null);
+  const [activeCodec, setActiveCodec] = useState<string | null>(null);
+  const [remotePaused, setRemotePaused] = useState(false);
   const captureRef = useRef<CaptureSession | null>(null);
   const usbSerialRef = useRef<string | null>(null);
+  const statusRef = useRef<CastStatus>(initialStatus);
+  const settingsRef = useRef<StreamSettings>(initialSettings);
+  const controllerRef = useRef<AdaptiveBitrateController | null>(null);
+  settingsRef.current = settings;
+
+  const refreshTrusted = useCallback(async () => {
+    try { setTrusted(await window.lancast.trust.list()); } catch { setTrusted([]); }
+  }, []);
 
   const refreshSources = useCallback(async () => {
     try {
@@ -60,14 +79,25 @@ export default function App() {
 
   useEffect(() => {
     const stopStatus = window.lancast.cast.onStatus((next) => {
+      const previous = statusRef.current;
+      statusRef.current = next;
       setStatus(next);
-      if (!next.connected && captureRef.current) {
+      if (next.paired && next.epoch !== previous.epoch) {
+        void refreshTrusted();
+        // A reconnect gives the TV a fresh decoder: send CONFIG again and start from a keyframe.
+        if (captureRef.current && previous.epoch !== 0) void captureRef.current.resync();
+      }
+      if (!next.connected && !next.reconnecting && captureRef.current) {
         const current = captureRef.current;
         captureRef.current = null;
+        controllerRef.current = null;
         setCasting(false);
+        setLiveBitrate(null);
+        setActiveCodec(null);
+        setRemotePaused(false);
         void current.stop();
       }
-      if (!next.connected && usbSerialRef.current) {
+      if (!next.connected && !next.reconnecting && usbSerialRef.current) {
         const serial = usbSerialRef.current;
         usbSerialRef.current = null;
         void window.lancast.adb.removeForward(serial);
@@ -77,10 +107,69 @@ export default function App() {
       setDevices(next);
       setSelectedDeviceId((current) => current && next.some((device) => device.id === current) ? current : next[0]?.id ?? "");
     });
+    const stopControl = window.lancast.cast.onControl((action) => handleRemote(action));
     void refreshSources();
     void refreshAdb();
-    return () => { stopStatus(); stopDiscovery(); };
-  }, [refreshSources, refreshAdb]);
+    void refreshTrusted();
+    return () => { stopStatus(); stopDiscovery(); stopControl(); };
+  }, [refreshSources, refreshAdb, refreshTrusted]);
+
+  // Adaptive quality: sample the link once a second and steer the encoder bitrate.
+  useEffect(() => {
+    if (!casting) return;
+    const timer = window.setInterval(() => {
+      const capture = captureRef.current;
+      const controller = controllerRef.current;
+      const current = statusRef.current;
+      if (!capture) return;
+      const stats = capture.takeStats();
+      if (!controller || !current.paired || current.reconnecting || capture.paused) return;
+      const next = controller.report({ ...stats, backPressure: current.backPressure, latencyMs: current.latencyMs }, performance.now());
+      if (next !== null) {
+        capture.setBitrate(next);
+        setLiveBitrate(next);
+      }
+    }, 1_000);
+    return () => window.clearInterval(timer);
+  }, [casting]);
+
+  const applyMaxBitrate = (mbps: number) => {
+    const capture = captureRef.current;
+    if (!capture) return;
+    if (controllerRef.current) {
+      const next = controllerRef.current.setMax(mbps);
+      if (next !== null) { capture.setBitrate(next); setLiveBitrate(next); }
+    } else {
+      capture.setBitrate(mbps);
+      setLiveBitrate(mbps);
+    }
+  };
+
+  const handleRemote = (action: RemoteAction) => {
+    const capture = captureRef.current;
+    if (!capture) return;
+    if (action === "pause") { capture.pause(); setRemotePaused(true); return; }
+    if (action === "resume") { capture.resume(); setRemotePaused(false); return; }
+    if (action === "keyframe") { capture.requestKeyFrame(); return; }
+    const current = settingsRef.current;
+    const delta = action === "quality-up" ? REMOTE_BITRATE_STEP_MBPS : -REMOTE_BITRATE_STEP_MBPS;
+    const bitrateMbps = Math.min(15, Math.max(2, current.bitrateMbps + delta));
+    if (bitrateMbps === current.bitrateMbps) return;
+    setSettings({ ...current, bitrateMbps });
+    applyMaxBitrate(bitrateMbps);
+    setNotice(`TV remote set the maximum bitrate to ${bitrateMbps} Mbps.`);
+  };
+
+  const onSettingsChange = (next: StreamSettings) => {
+    if (next.systemAudio !== settings.systemAudio) setCaptureReady(false);
+    setSettings(next);
+    if (!captureRef.current) return;
+    if (next.bitrateMbps !== settings.bitrateMbps) applyMaxBitrate(next.bitrateMbps);
+    if (next.adaptive !== settings.adaptive) {
+      controllerRef.current = next.adaptive ? new AdaptiveBitrateController(next.bitrateMbps) : null;
+      if (!next.adaptive) applyMaxBitrate(next.bitrateMbps);
+    }
+  };
 
   const connectWifi = async () => {
     const selected = devices.find((device) => device.id === selectedDeviceId);
@@ -89,20 +178,19 @@ export default function App() {
     if (!host) { setNotice("Select a discovered TV or enter its IP address."); return; }
     setBusy(true);
     setNotice("");
-    try { await window.lancast.cast.connect(host, port, pin); }
+    try { await window.lancast.cast.connect({ host, port, pin: pin || undefined, remember }); }
     catch (error) { setNotice(`Could not connect: ${messageOf(error)}`); }
     finally { setBusy(false); }
   };
 
   const connectUsb = async () => {
     if (!selectedAdbSerial) return;
-    if (pin.length !== 4) { setNotice("Enter the four-digit PIN displayed on the TV before connecting over USB."); return; }
     setBusy(true);
     setNotice("");
     try {
       await window.lancast.adb.forward(selectedAdbSerial);
       usbSerialRef.current = selectedAdbSerial;
-      await window.lancast.cast.connect("127.0.0.1", 8989, pin);
+      await window.lancast.cast.connect({ host: "127.0.0.1", port: 8989, pin: pin || undefined, remember });
     } catch (error) {
       await window.lancast.adb.removeForward(selectedAdbSerial).catch(() => undefined);
       usbSerialRef.current = null;
@@ -122,7 +210,11 @@ export default function App() {
   const stopCasting = async () => {
     const current = captureRef.current;
     captureRef.current = null;
+    controllerRef.current = null;
     setCasting(false);
+    setLiveBitrate(null);
+    setActiveCodec(null);
+    setRemotePaused(false);
     try {
       if (current) await current.stop();
       else await window.lancast.cast.disconnect();
@@ -134,8 +226,11 @@ export default function App() {
     if (!captureReady) { setNotice("Capture is still preparing. Wait a moment and try again."); return; }
     setNotice("");
     try {
-      const stream = await startCapture(settings);
+      const stream = await startCapture(settings, status.codecs);
       captureRef.current = stream;
+      controllerRef.current = settings.adaptive ? new AdaptiveBitrateController(settings.bitrateMbps) : null;
+      setLiveBitrate(stream.bitrateMbps);
+      setActiveCodec(codecLabel(stream.codec));
       setCasting(true);
       if (settings.systemAudio && !stream.audioAvailable) setNotice("Video is casting, but Windows did not provide loopback audio. You can continue video-only or check Windows audio capture settings.");
     } catch (error) {
@@ -144,7 +239,11 @@ export default function App() {
     }
   };
 
-  const pairedDeviceName = devices.find((device) => device.id === selectedDeviceId)?.name;
+  const pairedDeviceName = status.receiverName ?? devices.find((device) => device.id === selectedDeviceId)?.name;
+  const forgetReceiver = async (receiverId: string) => {
+    await window.lancast.trust.forget(receiverId).catch(() => undefined);
+    await refreshTrusted();
+  };
 
   return (
     <main className="app-shell">
@@ -153,8 +252,8 @@ export default function App() {
           <div className="brand-mark"><svg viewBox="0 0 36 36" aria-hidden="true"><rect x="2" y="2" width="32" height="32" rx="10" /><path d="M15 10v16l12-8z" /></svg></div>
           <div><div className="brand-name">LanCast</div><div className="brand-subtitle">LOCAL SCREEN CASTING</div></div>
         </div>
-        <div className="topbar-center"><span className={`status-pill ${status.paired ? "good" : status.connected ? "waiting" : ""}`}><span className="status-light" />{status.paired ? `Connected${pairedDeviceName ? ` · ${pairedDeviceName}` : ""}` : status.connected ? "Pairing with TV" : "Not connected"}</span></div>
-        <div className="topbar-actions"><span className="privacy-indicator"><span>●</span> Local connection</span><button className="button button-quiet small-button" onClick={() => void window.lancast.system.openDisplaySettings()}>HDMI help</button></div>
+        <div className="topbar-center"><span className={`status-pill ${status.paired ? "good" : status.connected || status.reconnecting ? "waiting" : ""}`}><span className="status-light" />{status.paired ? `Connected${pairedDeviceName ? ` · ${pairedDeviceName}` : ""}` : status.reconnecting ? "Reconnecting" : status.connected ? "Pairing with TV" : "Not connected"}</span></div>
+        <div className="topbar-actions"><span className="privacy-indicator"><span>●</span> {status.paired ? "Encrypted local connection" : "Local connection"}</span><button className="button button-quiet small-button" onClick={() => void window.lancast.system.openDisplaySettings()}>HDMI help</button></div>
       </header>
 
       <section className="hero-row">
@@ -183,13 +282,17 @@ export default function App() {
             onRefreshAdb={() => void refreshAdb()}
             onConnectUsb={() => void connectUsb()}
             onInstallUsb={() => void installReceiver()}
+            trusted={trusted}
+            remember={remember}
+            onRememberChange={setRemember}
+            onForget={(id) => void forgetReceiver(id)}
           />
           <SourcePicker
             sources={sources}
             selectedSourceId={selectedSourceId}
             onSelectSource={(id) => { setCaptureReady(false); setSelectedSourceId(id); }}
             settings={settings}
-            onSettingsChange={(next) => { if (next.systemAudio !== settings.systemAudio) setCaptureReady(false); setSettings(next); }}
+            onSettingsChange={onSettingsChange}
             isPaired={status.paired}
             captureReady={captureReady}
             isCasting={casting}
@@ -199,11 +302,16 @@ export default function App() {
           />
         </div>
         <div className="workspace-side">
-          <StreamSettingsPanel settings={settings} onChange={setSettings} />
+          <StreamSettingsPanel settings={settings} onChange={onSettingsChange} receiverCodecs={status.codecs} casting={casting} />
           <div className="live-status panel">
             <div className="live-status-head"><span className="live-label"><span className={casting ? "live-pulse" : "live-idle"} />{casting ? "LIVE STREAM" : "SESSION STATUS"}</span><span className="muted">LAN</span></div>
             <div className="status-message">{status.message}</div>
-            <div className="stat-row"><span>Estimated one-way (RTT / 2)</span><strong>{status.latencyMs === null ? "—" : `${status.latencyMs.toFixed(0)} ms`}</strong></div>
+            <div className="stat-row"><span>Estimated one-way (RTT / 2)</span><strong>{status.latencyMs === null ? "n/a" : `${status.latencyMs.toFixed(0)} ms`}</strong></div>
+            {casting && <div className="stat-row"><span>Codec</span><strong>{activeCodec ?? "n/a"}</strong></div>}
+            {casting && <div className="stat-row"><span>{settings.adaptive ? "Live bitrate (adaptive)" : "Live bitrate"}</span><strong>{liveBitrate === null ? "n/a" : `${liveBitrate.toFixed(1)} Mbps`}</strong></div>}
+            {status.paired && <div className="stat-row"><span>Link</span><strong>{status.trusted ? "Encrypted · trusted TV" : "Encrypted"}</strong></div>}
+            {remotePaused && <div className="warning-inline">Paused from the TV remote. Press play on the remote to resume.</div>}
+            {status.reconnecting && <div className="warning-inline">The connection dropped. LanCast keeps capturing and will resume as soon as the TV is back.</div>}
             {status.backPressure && <div className="warning-inline">Network is congested; some frames are being dropped to limit delay.</div>}
           </div>
         </div>

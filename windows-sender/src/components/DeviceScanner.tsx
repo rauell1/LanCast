@@ -1,4 +1,4 @@
-import type { AdbDevice, ReceiverDevice } from "../types";
+import type { AdbDevice, ReceiverDevice, TrustedReceiver } from "../types";
 
 interface Props {
   devices: ReceiverDevice[];
@@ -19,11 +19,17 @@ interface Props {
   onRefreshAdb: () => void;
   onConnectUsb: () => void;
   onInstallUsb: () => void;
+  trusted: TrustedReceiver[];
+  remember: boolean;
+  onRememberChange: (value: boolean) => void;
+  onForget: (receiverId: string) => void;
 }
 
 export function DeviceScanner(props: Props) {
   const selectedDevice = props.devices.find((device) => device.id === props.selectedDeviceId);
   const onlineUsb = props.adbDevices.filter((device) => device.state === "device");
+  const isTrusted = (device: ReceiverDevice) => !!device.receiverId && props.trusted.some((entry) => entry.receiverId === device.receiverId);
+  const selectedTrusted = selectedDevice ? isTrusted(selectedDevice) : false;
 
   return (
     <section className="panel device-panel">
@@ -49,7 +55,7 @@ export function DeviceScanner(props: Props) {
             aria-selected={props.selectedDeviceId === device.id}
           >
             <span className="device-glyph">▣</span>
-            <span className="device-copy"><strong>{device.name}</strong><small>{device.ip}:{device.port} · {device.source}</small></span>
+            <span className="device-copy"><strong>{device.name}</strong><small>{device.ip}:{device.port} · {device.source}{isTrusted(device) ? " · Trusted, no PIN needed" : ""}</small></span>
             <span className="device-arrow">›</span>
           </button>
         ))}
@@ -59,9 +65,13 @@ export function DeviceScanner(props: Props) {
         <div className="subheading"><span>Manual connection</span><span className="muted">Use if auto-discovery is blocked</span></div>
         <div className="field-row">
           <label className="field grow"><span>TV IP address</span><input value={props.manualIp} onChange={(event) => props.onManualIpChange(event.target.value)} placeholder={selectedDevice?.ip ?? "192.168.1.45"} inputMode="decimal" /></label>
-          <label className="field pin-field"><span>4-digit PIN</span><input value={props.pin} onChange={(event) => props.onPinChange(event.target.value.replace(/\D/g, "").slice(0, 4))} placeholder="0000" inputMode="numeric" maxLength={4} /></label>
+          <label className="field pin-field"><span>4-digit PIN</span><input value={props.pin} onChange={(event) => props.onPinChange(event.target.value.replace(/\D/g, "").slice(0, 4))} placeholder={selectedTrusted ? "Not needed" : "0000"} inputMode="numeric" maxLength={4} /></label>
         </div>
-        <button className="button button-primary button-wide" onClick={props.onConnectWifi} disabled={props.busy || props.connected || props.pin.length !== 4 || (!props.manualIp.trim() && !selectedDevice)}>
+        <label className="remember-row">
+          <input type="checkbox" checked={props.remember} onChange={(event) => props.onRememberChange(event.target.checked)} />
+          <span>Remember this TV so the PIN is only needed once</span>
+        </label>
+        <button className="button button-primary button-wide" onClick={props.onConnectWifi} disabled={props.busy || props.connected || (props.pin.length !== 0 && props.pin.length !== 4) || (!props.manualIp.trim() && !selectedDevice)}>
           {props.busy ? "Connecting…" : props.paired ? "Connected to TV" : "Connect over Wi-Fi"}
         </button>
       </div>
@@ -72,7 +82,7 @@ export function DeviceScanner(props: Props) {
           <label className="field grow"><span>Android TV device</span>
             <select value={props.selectedAdbSerial} onChange={(event) => props.onSelectAdb(event.target.value)}>
               <option value="">{props.adbDevices.length ? "Select a USB device" : "No ADB devices detected"}</option>
-              {props.adbDevices.map((device) => <option key={device.serial} value={device.serial}>{device.serial} — {device.state}</option>)}
+              {props.adbDevices.map((device) => <option key={device.serial} value={device.serial}>{device.serial} · {device.state}</option>)}
             </select>
           </label>
         </div>
@@ -82,6 +92,18 @@ export function DeviceScanner(props: Props) {
         </div>
         <p className="fine-print">USB mode requires ADB debugging to be enabled and authorized on the TV. Install Android Platform Tools if no device appears.</p>
       </div>
+
+      {props.trusted.length > 0 && (
+        <div className="trusted-list">
+          <div className="subheading"><span>Trusted TVs</span><span className="muted">Connect without a PIN</span></div>
+          {props.trusted.map((entry) => (
+            <div className="trusted-row" key={entry.receiverId}>
+              <span><strong>{entry.name}</strong><small>Paired {new Date(entry.pairedAt).toLocaleDateString()}</small></span>
+              <button className="text-button" onClick={() => props.onForget(entry.receiverId)}>Forget</button>
+            </div>
+          ))}
+        </div>
+      )}
     </section>
   );
 }

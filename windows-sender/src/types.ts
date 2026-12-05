@@ -1,31 +1,70 @@
 export type SourceKind = "screen" | "window";
+export type VideoCodecName = "h264" | "h265";
+export type CodecPreference = "auto" | VideoCodecName;
+export type RemoteAction = "pause" | "resume" | "quality-up" | "quality-down" | "keyframe";
+
 export interface CaptureSource { id: string; name: string; kind: SourceKind }
-export interface ReceiverDevice { id: string; name: string; ip: string; port: number; source: "UDP" | "mDNS"; lastSeen: number }
+export interface ReceiverDevice { id: string; name: string; ip: string; port: number; source: "UDP" | "mDNS"; lastSeen: number; receiverId?: string }
 export interface AdbDevice { serial: string; state: string; details: string }
+export interface TrustedReceiver { receiverId: string; name: string; pairedAt: number }
+
 export interface StreamSettings {
   resolution: 1080 | 720 | 540;
   fps: 30 | 60;
+  /** Upper bound in Mbps. With adaptive quality on, the live bitrate moves below this. */
   bitrateMbps: number;
   lowLatency: boolean;
   systemAudio: boolean;
+  adaptive: boolean;
+  codec: CodecPreference;
 }
+
 export interface CastStatus {
   connected: boolean;
   paired: boolean;
   message: string;
   latencyMs: number | null;
   backPressure: boolean;
+  /** True while the sender is trying to restore a dropped session. */
+  reconnecting: boolean;
+  /** Increments on every successful pairing, so the renderer can resend CONFIG after a reconnect. */
+  epoch: number;
+  receiverId: string | null;
+  receiverName: string | null;
+  trusted: boolean;
+  codecs: VideoCodecName[];
 }
+
+export interface ConnectRequest {
+  host: string;
+  port: number;
+  pin?: string;
+  remember: boolean;
+}
+
+export interface PairResult {
+  receiverId: string;
+  receiverName: string;
+  trusted: boolean;
+  codecs: VideoCodecName[];
+}
+
 export interface LanCastApi {
   sources: {
     list(): Promise<CaptureSource[]>;
     select(id: string): Promise<void>;
   };
   cast: {
-    connect(host: string, port: number, pin: string): Promise<void>;
+    connect(request: ConnectRequest): Promise<PairResult>;
     sendPacket(type: number, flags: number, timestampUs: number, payload: Uint8Array): Promise<boolean>;
     disconnect(): Promise<void>;
     onStatus(callback: (status: CastStatus) => void): () => void;
+    onControl(callback: (action: RemoteAction) => void): () => void;
+  };
+  trust: {
+    list(): Promise<TrustedReceiver[]>;
+    forget(receiverId: string): Promise<void>;
+    forgetAll(): Promise<void>;
   };
   capture: {
     prepare(sourceId: string, systemAudio: boolean): Promise<void>;

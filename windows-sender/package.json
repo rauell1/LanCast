@@ -1,6 +1,6 @@
 {
   "name": "lancast-windows",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Local Wi-Fi screen and audio casting sender for LanCast TV",
   "license": "MIT",
   "author": "LanCast contributors",
@@ -14,15 +14,17 @@
     "package:win": "npm run dist:win"
   },
   "dependencies": {
+    "@noble/curves": "1.9.7",
+    "@noble/hashes": "1.8.0",
     "multicast-dns": "7.2.5",
-    "react": "18.3.1",
-    "react-dom": "18.3.1"
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
     "@types/multicast-dns": "7.2.4",
     "@types/node": "22.20.7",
-    "@types/react": "18.3.32",
-    "@types/react-dom": "18.3.7",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",
     "concurrently": "10.1.0",
     "electron": "45.6.1",
@@ -36,10 +38,19 @@
     "appId": "com.lancast.sender",
     "productName": "LanCast",
     "asar": true,
-    "directories": { "output": "release" },
-    "files": ["dist/**/*", "dist-electron/**/*", "package.json"],
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "package.json"
+    ],
     "win": {
-      "target": ["portable", "nsis"],
+      "target": [
+        "portable",
+        "nsis"
+      ],
       "artifactName": "LanCast-Windows-${target}-${version}.${ext}"
     },
     "nsis": {
@@ -49,6 +60,8 @@
       "createStartMenuShortcut": true,
       "artifactName": "LanCast-Windows-Setup-${version}.${ext}"
     },
-    "portable": { "artifactName": "LanCast-Windows-Portable-${version}.${ext}" }
+    "portable": {
+      "artifactName": "LanCast-Windows-Portable-${version}.${ext}"
+    }
   }
 }

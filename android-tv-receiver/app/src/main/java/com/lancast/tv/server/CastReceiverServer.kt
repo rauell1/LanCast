@@ -3,6 +3,8 @@ package com.lancast.tv.server
 import android.content.Context
 import android.net.wifi.WifiManager
 import android.os.SystemClock
+import com.lancast.tv.security.PacketCipher
+import com.lancast.tv.security.TrustedSenderStore
 import org.json.JSONObject
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -11,16 +13,23 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 class CastReceiverServer(
     private val context: Context,
     private val pinManager: PairingPinManager,
+    private val trustStore: TrustedSenderStore,
+    private val receiverId: String,
+    private val receiverName: String,
+    private val codecs: List<String>,
     private val onStatus: (String) -> Unit,
-    private val onConnection: (Boolean, String?) -> Unit,
+    /** connected, sender name, and whether the sender said goodbye (false means the link dropped). */
+    private val onConnection: (Boolean, String?, Boolean) -> Unit,
+    private val onTrustChanged: () -> Unit,
     private val onConfig: (JSONObject) -> Unit,
     private val onVideo: (ByteArray, Long, Boolean) -> Unit,
     private val onAudio: (ByteArray, Long) -> Unit,
@@ -32,6 +41,11 @@ class CastReceiverServer(
     @Volatile private var currentClient: Socket? = null
     private var worker: Thread? = null
     private var multicastLock: WifiManager.MulticastLock? = null
+
+    /** The live, paired session; used to send CONTROL and DISCONNECT from the UI thread. */
+    private class LiveSession(val output: DataOutputStream, val cipher: PacketCipher, val lock: Any, val executor: ScheduledExecutorService)
+    @Volatile private var live: LiveSession? = null
+    @Volatile private var localDisconnect = false
 
     @Synchronized
     fun start() {
@@ -49,8 +63,33 @@ class CastReceiverServer(
         }
     }
 
+    /** Ends the session politely so the PC does not try to reconnect. */
     fun disconnectCurrent() {
-        try { currentClient?.close() } catch (_: IOException) { }
+        localDisconnect = true
+        val session = live
+        if (session == null) {
+            try { currentClient?.close() } catch (_: IOException) { }
+            return
+        }
+        try {
+            session.executor.execute {
+                try { writeSecure(session, CastProtocol.Type.DISCONNECT, 0, 0, ByteArray(0)) } catch (_: IOException) { }
+                try { currentClient?.close() } catch (_: IOException) { }
+            }
+        } catch (_: Exception) {
+            try { currentClient?.close() } catch (_: IOException) { }
+        }
+    }
+
+    /** Asks the PC to pause, resume, change quality, or send a keyframe. Safe to call from any thread. */
+    fun sendControl(action: String) {
+        val session = live ?: return
+        try {
+            session.executor.execute {
+                try { writeSecure(session, CastProtocol.Type.CONTROL, 0, 0, JSONObject().put("action", action).toString().toByteArray(Charsets.UTF_8)) }
+                catch (_: IOException) { }
+            }
+        } catch (_: Exception) { }
     }
 
     @Synchronized
@@ -63,7 +102,7 @@ class CastReceiverServer(
         serverSocket = null
         try { if (multicastLock?.isHeld == true) multicastLock?.release() } catch (_: RuntimeException) { }
         multicastLock = null
-        onConnection(false, null)
+        onConnection(false, null, true)
     }
 
     private fun acceptLoop() {
@@ -79,18 +118,36 @@ class CastReceiverServer(
                     break
                 }
                 currentClient = socket
+                localDisconnect = false
+                var graceful = true
+                var paired = false
                 try {
                     socket.tcpNoDelay = true
                     socket.keepAlive = true
                     socket.soTimeout = PAIRING_TIMEOUT_MS
-                    handleClient(socket)
+                    val outcome = handleClient(socket) { paired = true }
+                    graceful = outcome
+                } catch (e: CastProtocol.LegacyProtocolException) {
+                    // Answer an old sender in its own framing so it can show why.
+                    try {
+                        CastProtocol.write(DataOutputStream(socket.getOutputStream()),
+                            CastProtocol.Packet(CastProtocol.Type.REJECT, 0, 0, "This TV runs LanCast TV 1.1 or newer. Update LanCast for Windows.".toByteArray(Charsets.UTF_8)),
+                            CastProtocol.LEGACY_VERSION)
+                    } catch (_: IOException) { }
+                    if (running.get()) onStatus(e.message ?: "Sender uses an older protocol")
+                } catch (e: ReceiverHandshake.Rejected) {
+                    if (running.get()) onStatus("Pairing refused: ${e.message}")
                 } catch (e: Exception) {
-                    if (running.get()) onStatus(e.message ?: "Sender disconnected")
+                    graceful = localDisconnect
+                    if (running.get() && !localDisconnect) onStatus(e.message ?: "Sender disconnected")
                 } finally {
+                    live?.executor?.shutdownNow()
+                    live = null
                     try { socket.close() } catch (_: IOException) { }
                     currentClient = null
-                    onConnection(false, null)
-                    if (running.get()) onStatus("Waiting for a Windows sender on port $PORT")
+                    if (paired) onConnection(false, null, graceful)
+                    if (running.get() && graceful) onStatus("Waiting for a Windows sender on port $PORT")
+                    else if (running.get() && paired) onStatus("Connection lost. Waiting for the PC to reconnect…")
                 }
             }
         } catch (e: Exception) {
@@ -101,36 +158,24 @@ class CastReceiverServer(
         }
     }
 
-    private fun handleClient(socket: Socket) {
+    /** Returns true when the sender ended the session with DISCONNECT. */
+    private fun handleClient(socket: Socket, onPaired: () -> Unit): Boolean {
         val input = DataInputStream(socket.getInputStream())
         val output = DataOutputStream(socket.getOutputStream())
         val remote = socket.inetAddress?.hostAddress
         onStatus("Pairing request from ${remote ?: "local device"}")
-        val hello = CastProtocol.read(input)
-        if (hello == null || hello.type != CastProtocol.Type.HELLO) {
-            sendText(output, CastProtocol.Type.REJECT, "Expected HELLO")
-            return
-        }
-        if (hello.flags != 0 || hello.payload.isEmpty() || hello.payload.size > MAX_HELLO_PACKET) {
-            sendText(output, CastProtocol.Type.REJECT, "Invalid pairing request")
-            return
-        }
-        val helloJson = try { JSONObject(String(hello.payload, Charsets.UTF_8)) } catch (_: Exception) {
-            sendText(output, CastProtocol.Type.REJECT, "Invalid pairing request")
-            return
-        }
-        if (!pinManager.verify(helloJson.optString("pin"))) {
-            sendText(output, CastProtocol.Type.REJECT, "PIN incorrect or temporarily locked")
-            return
-        }
-        sendText(output, CastProtocol.Type.ACCEPT, "Paired")
+        val session = ReceiverHandshake(pinManager, trustStore, receiverId, receiverName, codecs).run(input, output)
+        if (session.trusted) onTrustChanged()
         socket.soTimeout = 0
-        onConnection(true, remote)
-        onStatus("Connected to ${remote ?: "Windows sender"}")
+        onPaired()
+        onConnection(true, session.senderName, true)
+        onStatus("Connected to ${session.senderName} · encrypted")
 
         val pingSentAtNs = ConcurrentHashMap<Long, Long>()
         val outputLock = Any()
         val pinger = Executors.newSingleThreadScheduledExecutor { runnable -> Thread(runnable, "LanCast-Ping").apply { isDaemon = true } }
+        val liveSession = LiveSession(output, session.outbound, outputLock, pinger)
+        live = liveSession
         pinger.scheduleAtFixedRate({
             val sentAtNs = SystemClock.elapsedRealtimeNanos()
             val stamp = sentAtNs / 1_000L
@@ -138,9 +183,7 @@ class CastReceiverServer(
             val cutoffNs = sentAtNs - PING_RETENTION_NS
             pingSentAtNs.entries.filter { it.value < cutoffNs }.forEach { pingSentAtNs.remove(it.key, it.value) }
             try {
-                synchronized(outputLock) {
-                    if (!socket.isClosed) CastProtocol.write(output, CastProtocol.Packet(CastProtocol.Type.PING, 0, stamp, ByteArray(0)))
-                }
+                if (!socket.isClosed) writeSecure(liveSession, CastProtocol.Type.PING, 0, stamp, ByteArray(0))
             } catch (_: IOException) {
                 pingSentAtNs.remove(stamp)
             }
@@ -152,7 +195,8 @@ class CastReceiverServer(
         var startedAt = System.nanoTime()
         try {
             while (running.get() && !socket.isClosed) {
-                val packet = CastProtocol.read(input) ?: break
+                val sealed = CastProtocol.read(input) ?: return false
+                val packet = CastProtocol.Packet(sealed.type, sealed.flags, sealed.timestampUs, session.inbound.open(sealed.header, sealed.payload))
                 when (packet.type) {
                     CastProtocol.Type.CONFIG -> {
                         if (packet.flags != 0 || packet.payload.isEmpty() || packet.payload.size > MAX_CONFIG_PACKET) throw IOException("Invalid stream configuration packet")
@@ -163,7 +207,8 @@ class CastReceiverServer(
                         val bitrateMbps = config.optDouble("bitrateMbps", Double.NaN)
                         if (width !in 64..4096 || height !in 64..4096 || width % 2 != 0 || height % 2 != 0) throw IOException("Invalid stream dimensions")
                         if ((fps != 30 && fps != 60) || !bitrateMbps.isFinite() || bitrateMbps !in 2.0..15.0) throw IOException("Invalid stream quality settings")
-                        if (config.optString("videoCodec") != "h264") throw IOException("Sender codec is not supported")
+                        val codec = config.optString("videoCodec")
+                        if (codec !in codecs) throw IOException("Sender codec $codec is not supported by this TV")
                         if (config.optString("audioCodec", "pcm_s16le") != "pcm_s16le" ||
                             config.optInt("audioSampleRate", 48_000) != 48_000 || config.optInt("audioChannels", 2) != 2) {
                             throw IOException("Unsupported audio format; expected PCM16 stereo at 48 kHz")
@@ -186,9 +231,7 @@ class CastReceiverServer(
                     }
                     CastProtocol.Type.PING -> {
                         if (packet.flags !in 0..CastProtocol.FLAG_WINDOWS_ORIGIN_PING || packet.payload.isNotEmpty()) throw IOException("Invalid PING packet")
-                        synchronized(outputLock) {
-                            CastProtocol.write(output, CastProtocol.Packet(CastProtocol.Type.PONG, packet.flags, packet.timestampUs, ByteArray(0)))
-                        }
+                        writeSecure(liveSession, CastProtocol.Type.PONG, packet.flags, packet.timestampUs, ByteArray(0))
                     }
                     CastProtocol.Type.PONG -> {
                         if (packet.flags !in 0..CastProtocol.FLAG_WINDOWS_ORIGIN_PING || packet.payload.isNotEmpty()) throw IOException("Invalid PONG packet")
@@ -202,7 +245,7 @@ class CastReceiverServer(
                     }
                     CastProtocol.Type.DISCONNECT -> {
                         if (packet.flags != 0 || packet.payload.isNotEmpty()) throw IOException("Invalid DISCONNECT packet")
-                        break
+                        return true
                     }
                     else -> throw IOException("Unsupported message type ${packet.type}")
                 }
@@ -219,17 +262,17 @@ class CastReceiverServer(
         } finally {
             pinger.shutdownNow()
         }
+        return true
     }
 
-    private fun sendText(output: DataOutputStream, type: Int, text: String) {
-        CastProtocol.write(output, CastProtocol.Packet(type, 0, 0, text.toByteArray(Charsets.UTF_8)))
+    private fun writeSecure(session: LiveSession, type: Int, flags: Int, timestampUs: Long, payload: ByteArray) {
+        synchronized(session.lock) { CastProtocol.writeSealed(session.output, session.cipher, type, flags, timestampUs, payload) }
     }
 
     companion object {
         const val PORT = 8989
         private const val PAIRING_TIMEOUT_MS = 12_000
         private const val PING_RETENTION_NS = 15_000_000_000L
-        private const val MAX_HELLO_PACKET = 4 * 1024
         private const val MAX_CONFIG_PACKET = 16 * 1024
         private const val MAX_VIDEO_PACKET = 4 * 1024 * 1024
         private const val MAX_AUDIO_PACKET = 256 * 1024
