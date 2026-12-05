@@ -33,7 +33,9 @@ fun StandbyScreen(
     pairingPin: String,
     status: String,
     updateStatus: String,
-    onCheckUpdate: () -> Unit
+    trustedSenders: List<String>,
+    onCheckUpdate: () -> Unit,
+    onForgetTrusted: () -> Unit
 ) {
     Row(
         modifier = Modifier.fillMaxSize().background(Color(0xFF09090B)).padding(horizontal = 54.dp, vertical = 34.dp),
@@ -45,6 +47,8 @@ fun StandbyScreen(
             Text("Ready to cast", color = Color.White, fontSize = 40.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(8.dp))
             Text("Open LanCast on your Windows laptop and choose this TV.", color = Color(0xFFB6B7C2), fontSize = 18.sp)
+            Spacer(Modifier.height(6.dp))
+            Text("Pairing uses SPAKE2 and every stream is encrypted with AES-256-GCM.", color = Color(0xFF858897), fontSize = 14.sp)
             Spacer(Modifier.height(26.dp))
             Card(
                 colors = CardDefaults.cardColors(containerColor = Color(0xFF171923)),
@@ -75,9 +79,17 @@ fun StandbyScreen(
         ) {
             Text("Connect over your local network", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(10.dp))
-            Text("Keep the TV and laptop on the same Wi-Fi. If discovery is blocked, enter the address shown on the left and the four-digit PIN.", color = Color(0xFFB6B7C2), fontSize = 17.sp, lineHeight = 25.sp)
-            Spacer(Modifier.height(22.dp))
-            Button(onClick = onCheckUpdate) { Text("Check for TV app update") }
+            Text("Keep the TV and laptop on the same Wi-Fi. If discovery is blocked, enter the address shown on the left and the four-digit PIN. A PC you allow to remember this TV can reconnect later without the PIN.", color = Color(0xFFB6B7C2), fontSize = 17.sp, lineHeight = 25.sp)
+            Spacer(Modifier.height(18.dp))
+            Text(
+                if (trustedSenders.isEmpty()) "Trusted PCs: none yet" else "Trusted PCs: ${trustedSenders.joinToString(", ")}",
+                color = Color.White, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Button(onClick = onCheckUpdate) { Text("Check for TV app update") }
+                if (trustedSenders.isNotEmpty()) Button(onClick = onForgetTrusted) { Text("Forget trusted PCs") }
+            }
             if (updateStatus.isNotBlank()) {
                 Spacer(Modifier.height(10.dp))
                 Text(updateStatus, color = Color(0xFFBFC6FF), fontSize = 14.sp, lineHeight = 20.sp)

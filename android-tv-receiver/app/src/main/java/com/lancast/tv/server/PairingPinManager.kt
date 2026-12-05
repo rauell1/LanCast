@@ -23,18 +23,31 @@ class PairingPinManager {
 
     fun verify(candidate: String): Boolean = synchronized(lock) {
         refreshIfExpired()
-        val now = System.currentTimeMillis()
-        if (now < blockedUntilMs) return@synchronized false
+        if (isLockedLocked()) return@synchronized false
         if (candidate.length == 4 && candidate.all { it in '0'..'9' } && candidate == pinValue) {
             failures = 0
             return@synchronized true
         }
+        recordFailureLocked()
+        false
+    }
+
+    /** True while repeated wrong PINs have locked pairing. */
+    fun isLocked(): Boolean = synchronized(lock) { isLockedLocked() }
+
+    /** Called when a SPAKE2 confirmation fails, which means the sender used the wrong PIN. */
+    fun recordFailure() = synchronized(lock) { recordFailureLocked() }
+
+    fun recordSuccess() = synchronized(lock) { failures = 0 }
+
+    private fun isLockedLocked(): Boolean = System.currentTimeMillis() < blockedUntilMs
+
+    private fun recordFailureLocked() {
         failures += 1
         if (failures >= MAX_FAILURES) {
-            blockedUntilMs = now + LOCKOUT_MS
+            blockedUntilMs = System.currentTimeMillis() + LOCKOUT_MS
             failures = 0
         }
-        false
     }
 
     fun remainingLockoutMs(): Long = synchronized(lock) {

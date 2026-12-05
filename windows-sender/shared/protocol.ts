@@ -1,8 +1,19 @@
-export const PROTOCOL_VERSION = 1;
+/**
+ * LanCast LAN protocol, version 2. See PROTOCOL.md at the repository root.
+ *
+ * Every packet is a 20-byte big-endian header followed by its payload. After the
+ * SPAKE2 handshake every payload is sealed with AES-256-GCM and the header is
+ * authenticated as additional data, so the payload length in the header always
+ * describes the bytes on the wire (ciphertext plus the 16-byte tag).
+ */
+export const PROTOCOL_VERSION = 2;
+export const LEGACY_PROTOCOL_VERSION = 1;
 export const HEADER_SIZE = 20;
+export const MAGIC = 0x4c435354; // "LCST"
 export const MAX_PAYLOAD = 8 * 1024 * 1024;
 export const FLAG_KEY_FRAME = 1;
 export const FLAG_WINDOWS_ORIGIN_PING = 1;
+
 export const MESSAGE = {
   HELLO: 1,
   ACCEPT: 2,
@@ -14,7 +25,16 @@ export const MESSAGE = {
   PONG: 8,
   DISCONNECT: 9,
   ERROR: 10,
+  PAIR_INFO: 11,
+  PAKE: 12,
+  PAKE_REPLY: 13,
+  CONFIRM: 14,
+  CONTROL: 15,
 } as const;
+
+/** Remote-control actions the TV may ask the sender to perform. */
+export const CONTROL_ACTIONS = ["pause", "resume", "quality-up", "quality-down", "keyframe"] as const;
+export type ControlAction = (typeof CONTROL_ACTIONS)[number];
 
 export interface Packet {
   type: number;
@@ -23,48 +43,68 @@ export interface Packet {
   payload: Uint8Array;
 }
 
-export function encodePacket(packet: Packet): Uint8Array {
-  if (!Number.isInteger(packet.type) || packet.type < 0 || packet.type > 255) throw new RangeError("Invalid message type");
-  if (!Number.isInteger(packet.flags) || packet.flags < 0 || packet.flags > 0xffff) throw new RangeError("Invalid packet flags");
-  if (!Number.isSafeInteger(packet.timestampUs) || packet.timestampUs < 0) throw new RangeError("Invalid packet timestamp");
-  if (packet.payload.byteLength > MAX_PAYLOAD) throw new RangeError("Packet payload exceeds 8 MiB");
-  const bytes = new Uint8Array(HEADER_SIZE + packet.payload.byteLength);
-  const view = new DataView(bytes.buffer);
-  view.setUint32(0, 0x4c435354, false); // LCST
-  view.setUint8(4, PROTOCOL_VERSION);
-  view.setUint8(5, packet.type);
-  view.setUint16(6, packet.flags & 0xffff, false);
-  view.setBigUint64(8, BigInt(packet.timestampUs), false);
-  view.setUint32(16, packet.payload.byteLength, false);
-  bytes.set(packet.payload, HEADER_SIZE);
-  return bytes;
+export interface ParsedPacket extends Packet {
+  /** The exact header bytes received, used as AES-GCM additional data. */
+  header: Uint8Array;
 }
 
-export function parsePackets(input: Uint8Array): { packets: Packet[]; remainder: Uint8Array } {
-  const packets: Packet[] = [];
+export function encodeHeader(type: number, flags: number, timestampUs: number, payloadLength: number, version = PROTOCOL_VERSION): Uint8Array {
+  if (!Number.isInteger(type) || type < 0 || type > 255) throw new RangeError("Invalid message type");
+  if (!Number.isInteger(flags) || flags < 0 || flags > 0xffff) throw new RangeError("Invalid packet flags");
+  if (!Number.isSafeInteger(timestampUs) || timestampUs < 0) throw new RangeError("Invalid packet timestamp");
+  if (!Number.isInteger(payloadLength) || payloadLength < 0 || payloadLength > MAX_PAYLOAD) throw new RangeError("Packet payload exceeds 8 MiB");
+  const header = new Uint8Array(HEADER_SIZE);
+  const view = new DataView(header.buffer);
+  view.setUint32(0, MAGIC, false);
+  view.setUint8(4, version);
+  view.setUint8(5, type);
+  view.setUint16(6, flags, false);
+  view.setBigUint64(8, BigInt(timestampUs), false);
+  view.setUint32(16, payloadLength, false);
+  return header;
+}
+
+export function encodePacket(packet: Packet): Uint8Array {
+  const header = encodeHeader(packet.type, packet.flags, packet.timestampUs, packet.payload.byteLength);
+  return concatBytes(header, packet.payload);
+}
+
+export function parsePackets(input: Uint8Array): { packets: ParsedPacket[]; remainder: Uint8Array } {
+  const packets: ParsedPacket[] = [];
   let offset = 0;
   while (input.byteLength - offset >= HEADER_SIZE) {
     const view = new DataView(input.buffer, input.byteOffset + offset, HEADER_SIZE);
-    if (view.getUint32(0, false) !== 0x4c435354) throw new Error("Invalid LanCast packet signature");
-    if (view.getUint8(4) !== PROTOCOL_VERSION) throw new Error("Unsupported LanCast protocol version");
+    if (view.getUint32(0, false) !== MAGIC) throw new Error("Invalid LanCast packet signature");
+    const version = view.getUint8(4);
+    if (version === LEGACY_PROTOCOL_VERSION) throw new Error("This TV runs an older LanCast TV app (protocol 1). Update LanCast TV to 1.1.0 or newer.");
+    if (version !== PROTOCOL_VERSION) throw new Error("Unsupported LanCast protocol version");
     const type = view.getUint8(5);
     const flags = view.getUint16(6, false);
     const timestampValue = view.getBigUint64(8, false);
     if (timestampValue > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error("Packet timestamp exceeds the safe range");
-    const timestamp = Number(timestampValue);
     const length = view.getUint32(16, false);
     if (length > MAX_PAYLOAD) throw new Error("Packet exceeds the configured size limit");
     if (input.byteLength - offset - HEADER_SIZE < length) break;
     const start = offset + HEADER_SIZE;
-    packets.push({ type, flags, timestampUs: timestamp, payload: input.slice(start, start + length) });
+    packets.push({
+      type,
+      flags,
+      timestampUs: Number(timestampValue),
+      payload: input.slice(start, start + length),
+      header: input.slice(offset, start),
+    });
     offset = start + length;
   }
   return { packets, remainder: input.slice(offset) };
 }
 
-export function concatBytes(left: Uint8Array, right: Uint8Array): Uint8Array {
-  const result = new Uint8Array(left.byteLength + right.byteLength);
-  result.set(left, 0);
-  result.set(right, left.byteLength);
+export function concatBytes(...parts: Uint8Array[]): Uint8Array {
+  const total = parts.reduce((sum, part) => sum + part.byteLength, 0);
+  const result = new Uint8Array(total);
+  let offset = 0;
+  for (const part of parts) {
+    result.set(part, offset);
+    offset += part.byteLength;
+  }
   return result;
 }

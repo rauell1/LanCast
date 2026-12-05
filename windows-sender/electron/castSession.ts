@@ -1,148 +1,408 @@
 import net, { Socket } from "node:net";
-import { concatBytes, encodePacket, FLAG_WINDOWS_ORIGIN_PING, MESSAGE, parsePackets, type Packet } from "../shared/protocol";
-import type { CastStatus } from "../src/types";
+import os from "node:os";
+import {
+  CONTROL_ACTIONS,
+  concatBytes,
+  encodePacket,
+  FLAG_WINDOWS_ORIGIN_PING,
+  MESSAGE,
+  parsePackets,
+  type ControlAction,
+  type ParsedPacket,
+} from "../shared/protocol";
+import type { CastStatus, VideoCodecName } from "../src/types";
 import { PingTracker } from "./pingTracker";
+import { bytesToHex, constantTimeEqual, hexToBytes, PacketCipher, Spake2Party, type AuthMode, type Spake2Result } from "./secureChannel";
+import type { TrustStore } from "./trustStore";
+
+export interface ConnectOptions {
+  host: string;
+  port: number;
+  /** Four-digit PIN. Optional when the TV already trusts this PC. */
+  pin?: string;
+  /** Ask the TV for a trust token so later connections skip the PIN. */
+  remember?: boolean;
+  /** Reconnect automatically if the link drops while paired. */
+  autoReconnect?: boolean;
+}
+
+export interface PairResult {
+  receiverId: string;
+  receiverName: string;
+  trusted: boolean;
+  codecs: VideoCodecName[];
+}
+
+type HandshakeState = "pair-info" | "pake-reply" | "accept" | "paired";
+
+interface Attempt {
+  socket: Socket;
+  state: HandshakeState;
+  options: ConnectOptions;
+  mode: AuthMode | null;
+  party: Spake2Party | null;
+  result: Spake2Result | null;
+  info: PairResult | null;
+  settle: (error: Error | null, result?: PairResult) => void;
+}
+
+const RECONNECT_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 8_000, 8_000];
+const HANDSHAKE_TIMEOUT_MS = 15_000;
+const MAX_BUFFERED_BYTES = 4 * 1024 * 1024;
+const KNOWN_CODECS: VideoCodecName[] = ["h264", "h265"];
+
+const idleStatus = (message: string): CastStatus => ({
+  connected: false,
+  paired: false,
+  message,
+  latencyMs: null,
+  backPressure: false,
+  reconnecting: false,
+  epoch: 0,
+  receiverId: null,
+  receiverName: null,
+  trusted: false,
+  codecs: [],
+});
 
 export class CastSession {
-  private socket: Socket | null = null;
-  private receiveBuffer: Uint8Array<ArrayBufferLike> = new Uint8Array(0);
-  private paired = false;
+  private attempt: Attempt | null = null;
+  private receiveBuffer: Uint8Array = new Uint8Array(0);
+  private sendCipher: PacketCipher | null = null;
+  private receiveCipher: PacketCipher | null = null;
   private pingTimer: NodeJS.Timeout | null = null;
+  private reconnectTimer: NodeJS.Timeout | null = null;
+  private reconnectIndex = 0;
+  private lastOptions: ConnectOptions | null = null;
+  private epoch = 0;
   private readonly pingTracker = new PingTracker();
-  private onStatus: (status: CastStatus) => void;
-  private status: CastStatus = { connected: false, paired: false, message: "Not connected", latencyMs: null, backPressure: false };
+  private status: CastStatus = idleStatus("Not connected");
 
-  constructor(onStatus: (status: CastStatus) => void) { this.onStatus = onStatus; }
+  constructor(
+    private readonly onStatus: (status: CastStatus) => void,
+    private readonly trust: TrustStore,
+    private readonly onControl: (action: ControlAction) => void = () => undefined,
+    private readonly senderName = `LanCast Windows (${os.hostname().slice(0, 40)})`,
+  ) {}
 
-  async connect(host: string, port: number, pin: string): Promise<void> {
-    await this.disconnect();
-    const address = host.trim().replace(/^\[|\]$/g, "");
+  get isPaired(): boolean { return this.attempt?.state === "paired"; }
+
+  async connect(options: ConnectOptions): Promise<PairResult> {
+    this.cancelReconnect();
+    this.closeAttempt(false);
+    const address = options.host.trim().replace(/^\[|\]$/g, "");
+    const port = options.port;
     if (!address || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Enter a valid receiver address and port.");
     if (!isLocalAddress(address)) throw new Error("LanCast only connects to a private/local IP address. Use the TV’s LAN IP or USB mode.");
-    if (!/^\d{4}$/.test(pin)) throw new Error("Enter the four-digit PIN shown on the TV.");
-    const socket = new net.Socket();
-    this.socket = socket;
-    this.paired = false;
-    this.pingTracker.clear();
-    this.receiveBuffer = new Uint8Array(0);
-    this.update({ connected: false, paired: false, message: `Connecting to ${address}:${port}…`, latencyMs: null, backPressure: false });
-    socket.setNoDelay(true);
-    socket.setKeepAlive(true, 5_000);
-    socket.on("data", (chunk) => this.handleData(new Uint8Array(chunk), socket));
-    socket.on("error", (error) => {
-      if (this.socket === socket) this.update({ connected: false, paired: false, message: error.message || "Connection error", latencyMs: null, backPressure: false });
-    });
-    socket.on("close", () => {
-      if (this.socket !== socket) return;
-      const previousMessage = this.status.message;
-      this.stopPing();
-      this.pingTracker.clear();
-      this.socket = null;
-      this.paired = false;
-      const message = previousMessage === "Paired with receiver" || previousMessage.startsWith("Connecting") || previousMessage.startsWith("Connected; verifying")
-        ? "Disconnected"
-        : previousMessage;
-      this.update({ connected: false, paired: false, message, latencyMs: null, backPressure: false });
-    });
-    await new Promise<void>((resolve, reject) => {
-      const timeout = setTimeout(() => { socket.destroy(); reject(new Error("Connection timed out. Check the TV IP, firewall, and Wi-Fi network.")); }, 12_000);
-      socket.once("connect", () => {
-        clearTimeout(timeout);
-        this.update({ connected: true, paired: false, message: "Connected; verifying PIN…", latencyMs: null, backPressure: false });
-        const hello = new TextEncoder().encode(JSON.stringify({ pin, client: "LanCast Windows", version: 1 }));
-        socket.write(Buffer.from(encodePacket({ type: MESSAGE.HELLO, flags: 0, timestampUs: 0, payload: hello })));
-        resolve();
-      });
-      socket.once("error", (error) => { clearTimeout(timeout); reject(error); });
-      socket.connect(port, address);
-    });
-    this.pingTimer = setInterval(() => {
-      if (!this.paired) return;
-      const stamp = this.pingTracker.start();
-      this.sendRaw({ type: MESSAGE.PING, flags: FLAG_WINDOWS_ORIGIN_PING, timestampUs: stamp, payload: new Uint8Array(0) });
-    }, 3_000);
+    if (options.pin && !/^\d{4}$/.test(options.pin)) throw new Error("Enter the four-digit PIN shown on the TV.");
+    const normalized: ConnectOptions = { ...options, host: address };
+    this.lastOptions = normalized;
+    this.update({ ...idleStatus(`Connecting to ${address}:${port}…`), epoch: this.epoch });
+    return this.open(normalized);
   }
 
+  /** Sends an encrypted media/control packet. Returns false when the packet was dropped. */
   send(type: number, flags: number, timestampUs: number, payload: Uint8Array): boolean {
-    if (!this.socket || !this.paired || this.socket.destroyed) return false;
-    if (this.socket.writableLength > MAX_BUFFERED_BYTES) {
-      this.update({ ...this.status, backPressure: true });
+    const socket = this.attempt?.socket;
+    if (!socket || !this.isPaired || socket.destroyed || !this.sendCipher) return false;
+    if (socket.writableLength > MAX_BUFFERED_BYTES) {
+      if (!this.status.backPressure) this.update({ ...this.status, backPressure: true });
       return false;
     }
-    const accepted = this.socket.write(Buffer.from(encodePacket({ type, flags, timestampUs, payload })));
-    if (!accepted) this.update({ ...this.status, backPressure: true });
-    else if (this.status.backPressure && this.socket.writableLength < 512 * 1024) this.update({ ...this.status, backPressure: false });
+    const accepted = socket.write(Buffer.from(this.sendCipher.seal(type, flags, timestampUs, payload)));
+    if (!accepted && !this.status.backPressure) this.update({ ...this.status, backPressure: true });
+    else if (accepted && this.status.backPressure && socket.writableLength < 512 * 1024) this.update({ ...this.status, backPressure: false });
     return accepted;
   }
 
   async disconnect(): Promise<void> {
-    this.stopPing();
-    this.pingTracker.clear();
-    const socket = this.socket;
-    const wasPaired = this.paired;
-    this.socket = null;
-    this.paired = false;
-    if (!socket) {
-      this.update({ connected: false, paired: false, message: "Not connected", latencyMs: null, backPressure: false });
-      return;
-    }
-    try {
-      if (!socket.destroyed && wasPaired) socket.write(Buffer.from(encodePacket({ type: MESSAGE.DISCONNECT, flags: 0, timestampUs: 0, payload: new Uint8Array() })));
-    } catch { /* Socket may already be closing. */ }
-    socket.end();
-    setTimeout(() => { if (!socket.destroyed) socket.destroy(); }, 300).unref();
-    this.update({ connected: false, paired: false, message: "Disconnected", latencyMs: null, backPressure: false });
+    this.lastOptions = null;
+    this.cancelReconnect();
+    this.closeAttempt(true);
+    this.update({ ...idleStatus("Disconnected"), epoch: this.epoch });
   }
 
-  private handleData(chunk: Uint8Array, source: Socket): void {
-    if (this.socket !== source) return;
+  private open(options: ConnectOptions): Promise<PairResult> {
+    const socket = new net.Socket();
+    this.receiveBuffer = new Uint8Array(0);
+    this.sendCipher = null;
+    this.receiveCipher = null;
+    this.pingTracker.clear();
+    return new Promise<PairResult>((resolve, reject) => {
+      let settled = false;
+      const timeout = setTimeout(() => attempt.settle(new Error("Connection timed out. Check the TV IP, firewall, and Wi-Fi network.")), HANDSHAKE_TIMEOUT_MS);
+      const attempt: Attempt = {
+        socket,
+        state: "pair-info",
+        options,
+        mode: null,
+        party: null,
+        result: null,
+        info: null,
+        settle: (error, result) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timeout);
+          if (error) {
+            if (this.attempt === attempt) this.attempt = null;
+            socket.destroy();
+            reject(error);
+          } else resolve(result!);
+        },
+      };
+      this.attempt = attempt;
+      socket.setNoDelay(true);
+      socket.setKeepAlive(true, 5_000);
+      socket.on("data", (chunk) => this.handleData(new Uint8Array(chunk), attempt));
+      socket.on("error", (error) => {
+        if (attempt.state !== "paired") attempt.settle(new Error(error.message || "Connection error"));
+      });
+      socket.on("close", () => this.handleClose(attempt));
+      socket.once("connect", () => {
+        if (this.attempt !== attempt) return;
+        this.update({ ...this.status, connected: true, message: "Connected; securing the link…" });
+        const hello = { protocol: 2, senderId: this.trust.senderId, senderName: this.senderName };
+        socket.write(Buffer.from(encodePacket({ type: MESSAGE.HELLO, flags: 0, timestampUs: 0, payload: json(hello) })));
+      });
+      socket.connect(options.port, options.host);
+    });
+  }
+
+  private handleClose(attempt: Attempt): void {
+    const wasPaired = attempt.state === "paired";
+    if (attempt.state !== "paired") {
+      attempt.settle(new Error(attempt.state === "pair-info"
+        ? "The TV closed the connection during pairing. If LanCast TV is older than 1.1.0, update it."
+        : "The TV closed the connection during pairing."));
+    }
+    if (this.attempt !== attempt) return;
+    this.attempt = null;
+    this.stopPing();
+    this.pingTracker.clear();
+    this.sendCipher = null;
+    this.receiveCipher = null;
+    const options = this.lastOptions;
+    if (wasPaired && options?.autoReconnect) {
+      this.reconnectIndex = 0;
+      this.scheduleReconnect(options);
+      return;
+    }
+    if (wasPaired) this.update({ ...idleStatus(this.status.message === "Paired with receiver" ? "Disconnected" : this.status.message), epoch: this.epoch });
+  }
+
+  private scheduleReconnect(options: ConnectOptions): void {
+    if (this.reconnectIndex >= RECONNECT_DELAYS_MS.length) {
+      this.update({ ...idleStatus("Lost the connection to the TV and could not reconnect."), epoch: this.epoch });
+      return;
+    }
+    const delay = RECONNECT_DELAYS_MS[this.reconnectIndex++];
+    this.update({
+      ...this.status,
+      connected: false,
+      paired: false,
+      reconnecting: true,
+      latencyMs: null,
+      backPressure: false,
+      message: `Connection lost. Reconnecting (attempt ${this.reconnectIndex} of ${RECONNECT_DELAYS_MS.length})…`,
+    });
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (this.lastOptions !== options) return;
+      this.open(options).catch((error: Error) => {
+        if (this.lastOptions !== options) return;
+        const permanent = /PIN|trust|rejected|locked/i.test(error.message);
+        if (permanent) this.update({ ...idleStatus(error.message), epoch: this.epoch });
+        else this.scheduleReconnect(options);
+      });
+    }, delay);
+  }
+
+  private cancelReconnect(): void {
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+    this.reconnectIndex = 0;
+  }
+
+  private closeAttempt(sendGoodbye: boolean): void {
+    const attempt = this.attempt;
+    this.attempt = null;
+    this.stopPing();
+    this.pingTracker.clear();
+    if (!attempt) return;
+    attempt.settle(new Error("Connection cancelled."));
+    const socket = attempt.socket;
+    try {
+      if (sendGoodbye && attempt.state === "paired" && this.sendCipher && !socket.destroyed) {
+        socket.write(Buffer.from(this.sendCipher.seal(MESSAGE.DISCONNECT, 0, 0, new Uint8Array())));
+      }
+    } catch { /* Socket may already be closing. */ }
+    this.sendCipher = null;
+    this.receiveCipher = null;
+    socket.end();
+    setTimeout(() => { if (!socket.destroyed) socket.destroy(); }, 300).unref();
+  }
+
+  private handleData(chunk: Uint8Array, attempt: Attempt): void {
+    if (this.attempt !== attempt) return;
     try {
       this.receiveBuffer = concatBytes(this.receiveBuffer, chunk);
       const parsed = parsePackets(this.receiveBuffer);
       this.receiveBuffer = parsed.remainder;
       if (this.receiveBuffer.byteLength > MAX_BUFFERED_BYTES) throw new Error("Receiver sent an oversized message buffer.");
-      parsed.packets.forEach((packet) => this.handlePacket(packet));
-    } catch (error) {
-      this.update({ connected: false, paired: false, message: (error as Error).message, latencyMs: null, backPressure: false });
-      this.socket?.destroy();
-    }
-  }
-
-  private handlePacket(packet: Packet): void {
-    if (packet.type === MESSAGE.ACCEPT) {
-      if (packet.flags !== 0) throw new Error("Receiver sent an invalid ACCEPT packet.");
-      this.paired = true;
-      this.update({ ...this.status, connected: true, paired: true, message: "Paired with receiver" });
-      return;
-    }
-    if (packet.type === MESSAGE.REJECT || packet.type === MESSAGE.ERROR) {
-      if (packet.flags !== 0) throw new Error("Receiver sent an invalid rejection packet.");
-      const reason = new TextDecoder().decode(packet.payload).slice(0, 300) || "Receiver rejected the connection.";
-      this.update({ connected: false, paired: false, message: reason, latencyMs: null, backPressure: false });
-      this.socket?.destroy();
-      return;
-    }
-    if (packet.type === MESSAGE.PING) {
-      if (packet.flags !== 0 || packet.payload.byteLength !== 0) throw new Error("Receiver sent an invalid PING packet.");
-      this.sendRaw({ type: MESSAGE.PONG, flags: packet.flags, timestampUs: packet.timestampUs, payload: new Uint8Array(0) });
-      return;
-    }
-    if (packet.type === MESSAGE.PONG) {
-      if (packet.flags === FLAG_WINDOWS_ORIGIN_PING) {
-        if (packet.payload.byteLength !== 0) throw new Error("Receiver sent an invalid PONG packet.");
-        const latencyMs = this.pingTracker.complete(packet.timestampUs);
-        if (latencyMs !== null) this.update({ ...this.status, latencyMs });
-      } else if (packet.flags !== 0 || packet.payload.byteLength !== 0) {
-        throw new Error("Receiver sent an invalid PONG packet.");
+      for (const packet of parsed.packets) {
+        if (this.attempt !== attempt) return;
+        this.handlePacket(packet, attempt);
       }
-      return;
+    } catch (error) {
+      const message = (error as Error).message;
+      if (attempt.state === "paired") {
+        this.update({ ...this.status, message });
+        attempt.socket.destroy();
+      } else attempt.settle(new Error(message));
     }
-    throw new Error(`Receiver sent unexpected message type ${packet.type}.`);
   }
 
-  private sendRaw(packet: Packet): void {
-    if (!this.socket || this.socket.destroyed) return;
-    this.socket.write(Buffer.from(encodePacket(packet)));
+  private handlePacket(packet: ParsedPacket, attempt: Attempt): void {
+    if (attempt.state !== "paired" && packet.type === MESSAGE.REJECT) {
+      const reason = new TextDecoder().decode(packet.payload).slice(0, 300) || "Receiver rejected the connection.";
+      if (attempt.mode === "token" && attempt.info) {
+        this.trust.forget(attempt.info.receiverId);
+        throw new Error("This TV no longer trusts this PC. Enter the PIN shown on the TV to pair again.");
+      }
+      throw new Error(reason);
+    }
+    switch (attempt.state) {
+      case "pair-info": return this.handlePairInfo(packet, attempt);
+      case "pake-reply": return this.handlePakeReply(packet, attempt);
+      case "accept": return this.handleAccept(packet, attempt);
+      case "paired": return this.handleSecurePacket(packet, attempt);
+    }
+  }
+
+  private handlePairInfo(packet: ParsedPacket, attempt: Attempt): void {
+    if (packet.type !== MESSAGE.PAIR_INFO || packet.flags !== 0) throw new Error("Receiver sent an unexpected pairing message.");
+    const value = parseJson(packet.payload);
+    const receiverId = typeof value.receiverId === "string" && /^[A-Za-z0-9-]{8,64}$/.test(value.receiverId) ? value.receiverId : null;
+    if (!receiverId) throw new Error("Receiver sent an invalid identity.");
+    const receiverName = typeof value.receiverName === "string" ? value.receiverName.slice(0, 80) : "LanCast TV";
+    const codecs = Array.isArray(value.codecs) ? KNOWN_CODECS.filter((codec) => (value.codecs as unknown[]).includes(codec)) : ["h264" as const];
+    const tvTrustsUs = value.trusted === true;
+    const token = this.trust.token(receiverId);
+    if (!tvTrustsUs && token) this.trust.forget(receiverId);
+    let mode: AuthMode;
+    let password: Uint8Array;
+    if (tvTrustsUs && token) {
+      mode = "token";
+      password = token;
+    } else if (attempt.options.pin && /^\d{4}$/.test(attempt.options.pin)) {
+      mode = "pin";
+      password = new TextEncoder().encode(attempt.options.pin);
+    } else {
+      throw new Error(`Enter the four-digit PIN shown on ${receiverName}.`);
+    }
+    attempt.info = { receiverId, receiverName, trusted: mode === "token", codecs: codecs.length ? codecs : ["h264"] };
+    attempt.mode = mode;
+    attempt.party = new Spake2Party("sender", mode, password);
+    attempt.state = "pake-reply";
+    const remember = mode === "pin" && attempt.options.remember !== false;
+    this.writeClear(attempt, MESSAGE.PAKE, json({ auth: mode, share: bytesToHex(attempt.party.publicShare), remember }));
+    this.update({ ...this.status, message: mode === "token" ? `Reconnecting to trusted TV ${receiverName}…` : `Verifying PIN with ${receiverName}…` });
+  }
+
+  private handlePakeReply(packet: ParsedPacket, attempt: Attempt): void {
+    if (packet.type !== MESSAGE.PAKE_REPLY || packet.flags !== 0 || !attempt.party || !attempt.info) throw new Error("Receiver sent an unexpected pairing message.");
+    const value = parseJson(packet.payload);
+    if (typeof value.share !== "string" || value.share.length !== 130) throw new Error("Receiver sent an invalid key share.");
+    const result = attempt.party.finish(hexToBytes(value.share), this.trust.senderId, attempt.info.receiverId);
+    attempt.result = result;
+    this.sendCipher = new PacketCipher(result.keys.senderToReceiverKey, result.keys.senderToReceiverNonce);
+    this.receiveCipher = new PacketCipher(result.keys.receiverToSenderKey, result.keys.receiverToSenderNonce);
+    attempt.state = "accept";
+    this.writeClear(attempt, MESSAGE.CONFIRM, json({ confirm: bytesToHex(result.confirmSender) }));
+  }
+
+  private handleAccept(packet: ParsedPacket, attempt: Attempt): void {
+    if (packet.type !== MESSAGE.ACCEPT || packet.flags !== 0 || !this.receiveCipher || !attempt.result || !attempt.info) throw new Error("Receiver sent an unexpected pairing message.");
+    let value: Record<string, unknown>;
+    try { value = parseJson(this.receiveCipher.open(packet.header, packet.payload)); }
+    catch { throw new Error("PIN incorrect, or the connection was tampered with."); }
+    if (typeof value.confirm !== "string" || !constantTimeEqual(hexToBytes(value.confirm), attempt.result.confirmReceiver)) {
+      throw new Error("The TV could not prove it knows the PIN. Pairing stopped.");
+    }
+    if (typeof value.trustToken === "string" && /^[0-9a-f]{64}$/.test(value.trustToken)) {
+      this.trust.remember(attempt.info.receiverId, attempt.info.receiverName, hexToBytes(value.trustToken));
+      attempt.info = { ...attempt.info, trusted: true };
+    }
+    attempt.state = "paired";
+    this.reconnectIndex = 0;
+    this.epoch += 1;
+    this.update({
+      connected: true,
+      paired: true,
+      message: "Paired with receiver",
+      latencyMs: null,
+      backPressure: false,
+      reconnecting: false,
+      epoch: this.epoch,
+      receiverId: attempt.info.receiverId,
+      receiverName: attempt.info.receiverName,
+      trusted: attempt.info.trusted,
+      codecs: attempt.info.codecs,
+    });
+    this.startPing();
+    attempt.settle(null, attempt.info);
+  }
+
+  private handleSecurePacket(packet: ParsedPacket, attempt: Attempt): void {
+    if (!this.receiveCipher) throw new Error("Secure channel is not ready.");
+    const payload = this.receiveCipher.open(packet.header, packet.payload);
+    switch (packet.type) {
+      case MESSAGE.ERROR: {
+        if (packet.flags !== 0) throw new Error("Receiver sent an invalid error packet.");
+        const reason = new TextDecoder().decode(payload).slice(0, 300) || "Receiver reported an error.";
+        this.update({ ...this.status, message: reason });
+        attempt.socket.destroy();
+        return;
+      }
+      case MESSAGE.PING:
+        if (packet.flags !== 0 || payload.byteLength !== 0) throw new Error("Receiver sent an invalid PING packet.");
+        this.send(MESSAGE.PONG, packet.flags, packet.timestampUs, new Uint8Array(0));
+        return;
+      case MESSAGE.PONG: {
+        if (payload.byteLength !== 0 || (packet.flags !== 0 && packet.flags !== FLAG_WINDOWS_ORIGIN_PING)) throw new Error("Receiver sent an invalid PONG packet.");
+        if (packet.flags === FLAG_WINDOWS_ORIGIN_PING) {
+          const latencyMs = this.pingTracker.complete(packet.timestampUs);
+          if (latencyMs !== null) this.update({ ...this.status, latencyMs });
+        }
+        return;
+      }
+      case MESSAGE.CONTROL: {
+        if (packet.flags !== 0) throw new Error("Receiver sent an invalid control packet.");
+        const action = parseJson(payload).action;
+        if (typeof action === "string" && (CONTROL_ACTIONS as readonly string[]).includes(action)) this.onControl(action as ControlAction);
+        return;
+      }
+      case MESSAGE.DISCONNECT:
+        this.update({ ...this.status, message: "The TV ended the session." });
+        this.lastOptions = null;
+        attempt.socket.end();
+        return;
+      default:
+        throw new Error(`Receiver sent unexpected message type ${packet.type}.`);
+    }
+  }
+
+  private writeClear(attempt: Attempt, type: number, payload: Uint8Array): void {
+    if (!attempt.socket.destroyed) attempt.socket.write(Buffer.from(encodePacket({ type, flags: 0, timestampUs: 0, payload })));
+  }
+
+  private startPing(): void {
+    this.stopPing();
+    this.pingTimer = setInterval(() => {
+      if (!this.isPaired) return;
+      const stamp = this.pingTracker.start();
+      this.send(MESSAGE.PING, FLAG_WINDOWS_ORIGIN_PING, stamp, new Uint8Array(0));
+    }, 3_000);
   }
 
   private stopPing(): void {
@@ -152,8 +412,21 @@ export class CastSession {
 
   private update(status: CastStatus): void {
     this.status = status;
-    this.onStatus({ ...status });
+    this.onStatus({ ...status, codecs: [...status.codecs] });
   }
+}
+
+function json(value: unknown): Uint8Array {
+  return new TextEncoder().encode(JSON.stringify(value));
+}
+
+function parseJson(payload: Uint8Array): Record<string, unknown> {
+  if (payload.byteLength === 0 || payload.byteLength > 16 * 1024) throw new Error("Receiver sent an invalid message.");
+  try {
+    const value = JSON.parse(new TextDecoder().decode(payload)) as unknown;
+    if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
+  } catch { /* Fall through. */ }
+  throw new Error("Receiver sent an invalid message.");
 }
 
 export function isLocalAddress(input: string): boolean {
@@ -171,5 +444,3 @@ export function isLocalAddress(input: string): boolean {
   }
   return false;
 }
-
-const MAX_BUFFERED_BYTES = 4 * 1024 * 1024;

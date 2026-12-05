@@ -1,9 +1,10 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, session as electronSession, shell, Tray } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, safeStorage, session as electronSession, shell, Tray } from "electron";
 import path from "node:path";
 import { CastSession } from "./castSession";
 import { ReceiverDiscovery } from "./discovery";
 import { CaptureSourceController } from "./encoder";
 import { forwardReceiverPort, installReceiverApk, launchReceiver, listAdbDevices, removeReceiverForward } from "./adbBridge";
+import { TrustStore } from "./trustStore";
 import type { CastStatus } from "../src/types";
 
 let mainWindow: BrowserWindow | null = null;
@@ -11,7 +12,8 @@ let tray: Tray | null = null;
 let isQuitting = false;
 const discovery = new ReceiverDiscovery();
 const captureController = new CaptureSourceController();
-const session = new CastSession((status) => publishStatus(status));
+let session: CastSession;
+let trustStore: TrustStore;
 const forwardedSerials = new Set<string>();
 
 function publishStatus(status: CastStatus): void {
@@ -74,10 +76,19 @@ function registerIpc(): void {
     if (typeof sourceId !== "string" || typeof systemAudio !== "boolean") throw new Error("Invalid capture configuration.");
     captureController.configure(sourceId, systemAudio);
   });
-  ipcMain.handle("cast:connect", async (_event, host: unknown, port: unknown, pin: unknown) => {
-    if (typeof host !== "string" || typeof port !== "number" || typeof pin !== "string") throw new Error("Invalid connection details.");
-    await session.connect(host, port, pin);
+  ipcMain.handle("cast:connect", async (_event, request: unknown) => {
+    if (!request || typeof request !== "object") throw new Error("Invalid connection details.");
+    const { host, port, pin, remember } = request as Record<string, unknown>;
+    if (typeof host !== "string" || typeof port !== "number" || (pin !== undefined && typeof pin !== "string") || typeof remember !== "boolean") {
+      throw new Error("Invalid connection details.");
+    }
+    return session.connect({ host, port, pin: pin || undefined, remember, autoReconnect: true });
   });
+  ipcMain.handle("trust:list", async () => trustStore.list());
+  ipcMain.handle("trust:forget", async (_event, receiverId: unknown) => {
+    if (typeof receiverId === "string") trustStore.forget(receiverId);
+  });
+  ipcMain.handle("trust:forgetAll", async () => { trustStore.forgetAll(); });
   ipcMain.handle("cast:sendPacket", async (_event, type: unknown, flags: unknown, timestamp: unknown, payload: unknown) => {
     if (typeof type !== "number" || typeof flags !== "number" || typeof timestamp !== "number" || !(payload instanceof Uint8Array)) return false;
     return session.send(type, flags, timestamp, payload);
@@ -122,6 +133,16 @@ function registerIpc(): void {
 }
 
 app.whenReady().then(() => {
+  trustStore = new TrustStore(path.join(app.getPath("userData"), "trusted-receivers.json"), {
+    isAvailable: () => safeStorage.isEncryptionAvailable(),
+    encrypt: (plain) => safeStorage.encryptString(plain),
+    decrypt: (sealed) => safeStorage.decryptString(sealed),
+  });
+  session = new CastSession(
+    (status) => publishStatus(status),
+    trustStore,
+    (action) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("cast:control", action); },
+  );
   registerIpc();
   // Install the local capture broker used by getDisplayMedia in the renderer.
   electronSession.defaultSession.setDisplayMediaRequestHandler((_request, callback) => {
@@ -138,7 +159,7 @@ app.whenReady().then(() => {
 app.on("before-quit", () => {
   isQuitting = true;
   discovery.stop();
-  void session.disconnect();
+  void session?.disconnect();
   for (const serial of forwardedSerials) void removeReceiverForward(serial);
 });
 

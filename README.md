@@ -1,69 +1,135 @@
 # LanCast
 
-LanCast is an open-source, local-network screen and audio casting suite with a Kotlin/Jetpack Compose receiver for Android TV and an Electron/React/TypeScript sender for Windows 10/11. The sender connects directly to a receiver on the same LAN, or through an optional authorized USB/ADB forward. There is no cloud relay, account, subscription, or Google Play Services dependency.
+[![Android TV build](https://github.com/rauell1/LanCast/actions/workflows/build-android-tv.yml/badge.svg)](https://github.com/rauell1/LanCast/actions/workflows/build-android-tv.yml)
+[![Windows build](https://github.com/rauell1/LanCast/actions/workflows/build-windows.yml/badge.svg)](https://github.com/rauell1/LanCast/actions/workflows/build-windows.yml)
+[![Latest release](https://img.shields.io/github/v/release/rauell1/LanCast?include_prereleases&sort=semver)](https://github.com/rauell1/LanCast/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-> **Content protection:** Screen capture cannot guarantee capture of every application. DRM/HDCP-protected video may appear black or be unavailable to Windows capture APIs. LanCast does not bypass or defeat DRM, HDCP, Widevine, or a streaming service’s content protections. Use the service’s supported TV app or another authorized playback route for protected content. Changing browser hardware acceleration may help certain unprotected capture/driver issues, but it is not a guaranteed fix.
+<div align="justify">
+
+LanCast is an open source, local network screen and audio casting suite. It has a Kotlin and Jetpack Compose receiver for Android TV and an Electron, React and TypeScript sender for Windows 10 and 11. The sender connects straight to a TV on the same LAN, or through an authorized USB/ADB forward. There is no cloud relay, account, subscription or Google Play Services dependency, and since version 1.1.0 every session is encrypted end to end.
+
+</div>
+
+## Features
+
+- **Encrypted casting.** Pairing uses SPAKE2 (RFC 9382) with the TV's PIN, and every packet after that is sealed with AES-256-GCM. Someone else on the Wi-Fi cannot watch the stream or guess the PIN offline.
+- **Remembered TVs.** After pairing once with the PIN, a PC can reconnect to that TV without it. Forget a TV on the PC, or forget all PCs on the TV, at any time.
+- **Adaptive quality.** The sender watches latency, socket back pressure and dropped frames, cuts the bitrate quickly when Wi-Fi struggles, and raises it slowly when the link recovers, up to the maximum you choose.
+- **Automatic reconnect.** If the link drops for a moment, the sender keeps capturing and restores the session on its own, then resends the stream setup and a fresh keyframe.
+- **H.265 (HEVC) where available.** The TV reports which codecs it can decode. In Auto mode the sender uses hardware H.265 when both ends support it and falls back to H.264 otherwise.
+- **TV remote control.** Play/Pause pauses and resumes the cast, Up and Down change the quality, OK shows or hides the stats bar, and Mute mutes.
+- **Wi-Fi or USB.** Automatic discovery over mDNS and a UDP beacon, manual IP entry, or an ADB port forward over USB. The sender can also install the TV app over USB.
+- **Built-in TV updates.** The TV app can download and install the newest signed APK from GitHub Releases.
+
+## Download
+
+<div align="justify">
+
+Get the latest build from [GitHub Releases](https://github.com/rauell1/LanCast/releases). Each release has signed TV APKs (`LanCast-TV-universal.apk`, plus `arm64-v8a` and `armeabi-v7a` builds), a Windows installer and a portable Windows EXE, and a `SHA256SUMS.txt` file for checking downloads. The TV app and the Windows app must both be 1.1.0 or newer to talk to each other, because protocol 2 is encrypted. An older app shows a message asking you to update.
+
+</div>
+
+> **Content protection:** screen capture cannot capture every application. DRM or HDCP protected video may appear black or be unavailable to Windows capture APIs. LanCast does not bypass or defeat DRM, HDCP, Widevine, or any streaming service's protection. Use the service's own TV app or another authorized route for protected content.
 
 ## Project layout
 
-- `android-tv-receiver/` — API 22+ Android TV app. Compose UI, D-pad navigation, NSD/UDP discovery, TCP receiver, hardware H.264 decode to `SurfaceView`, PCM playback through `AudioTrack`, and a GitHub Releases updater.
-- `windows-sender/` — Windows desktop sender. Secure Electron IPC, React dashboard, screen/window selection, WebCodecs H.264 encoding, optional system loopback audio, mDNS/UDP discovery, and optional ADB forwarding/sideloading.
-- `.github/workflows/` — Android and Windows build workflows and a tag-driven combined release workflow.
-- `PROTOCOL.md` — versioned LAN framing, message types, and security limitations.
+- `android-tv-receiver/`: the Android TV app (API 22 and newer). Compose UI with D-pad navigation, NSD/UDP discovery, a TCP receiver, SPAKE2 pairing and AES-GCM decryption, hardware H.264/H.265 decoding to a `SurfaceView`, PCM playback through `AudioTrack`, and a GitHub Releases updater.
+- `windows-sender/`: the Windows desktop sender. Locked down Electron IPC, a React dashboard, screen and window selection, WebCodecs H.264/H.265 encoding with adaptive bitrate, optional system loopback audio, mDNS/UDP discovery, trusted TV storage, and optional ADB forwarding and sideloading.
+- `protocol/`: shared cross platform test vectors that both apps check in their test suites.
+- `.github/workflows/`: Android and Windows build workflows and a tag driven release workflow.
+- [`PROTOCOL.md`](PROTOCOL.md): the version 2 wire format, handshake, encryption and limitations.
+- [`CHANGELOG.md`](CHANGELOG.md): what changed in each release.
 
-## Compatibility and limitations
+## Compatibility
 
-The receiver targets `minSdk 22`, `compileSdk 34`, and `targetSdk 34`, with universal and ARM ABI APK outputs (`armeabi-v7a` and `arm64-v8a`). It uses Android’s native `MediaCodec`, `SurfaceView`, and `AudioTrack`, not a TV WebView or Google Play Services. Actual H.264 profiles, frame rate, Wi-Fi performance, and audio support vary by TV box and hardware decoder.
+<div align="justify">
 
-The Windows sender captures the selected display or application window through Electron display capture and encodes H.264 with WebCodecs when the installed Windows/Electron combination exposes a compatible encoder. It prefers hardware acceleration and requests a software fallback. The app reports an error if no supported encoder is available. System audio uses Electron’s Windows loopback capture when provided by the system; capture may be unavailable for some devices or protected applications. Browser windows can be selected as windows; isolated browser-tab capture is not promised.
+The receiver targets `minSdk 22`, `compileSdk 35` and `targetSdk 35` (Android 15), with universal and ARM APKs (`armeabi-v7a` and `arm64-v8a`). It uses Android's native `MediaCodec`, `SurfaceView` and `AudioTrack`, not a WebView or Google Play Services. H.264 and H.265 profile support, frame rate, Wi-Fi performance and audio support vary by TV box.
 
-If unprotected browser video is black, Chrome/Edge’s **Settings → System and performance → Use graphics acceleration when available** toggle and a browser relaunch may help with a driver/capture issue. This is not a DRM workaround and does not guarantee protected video will be capturable.
+The Windows sender captures the selected display or window through Electron display capture and encodes with WebCodecs. It prefers hardware encoding, falls back to a software H.264 encoder, and reports an error if no encoder is available. H.265 is only used with a hardware encoder. System audio uses Electron's Windows loopback capture when the system provides it. Browser windows can be selected as windows; isolated browser tab capture is not offered.
 
-Bluetooth is not used to carry video. It does not provide practical bandwidth for this stream. A display connected to the Windows laptop by HDMI is a direct physical display; use the Windows `Win + P` projection panel or the sender’s **HDMI help** shortcut instead of treating HDMI as a LanCast transport.
+If unprotected browser video is black, the Chrome or Edge setting **System and performance, Use graphics acceleration when available** and a browser restart may help with a driver issue. This is not a DRM workaround.
+
+Bluetooth is not used for video; it does not have the bandwidth. A display plugged into the laptop by HDMI is a direct physical display: use the Windows `Win + P` panel or the sender's **HDMI help** button instead.
+
+</div>
 
 ## Wi-Fi setup
 
-1. Build or download a LanCast TV APK and install it on the Android TV box. Allow sideloading if the Android package installer requests it.
-2. Open **LanCast TV** on the TV and keep it open. The screen shows its LAN IP, TCP port `8989`, pairing PIN, discovery status, and Wi-Fi SSID when Android exposes it. Newer Android versions may hide the SSID without location permission; LanCast does not request that permission.
-3. Connect the TV and laptop to the same local Wi-Fi/LAN. In the Windows app, select the discovered TV or enter its IP manually, then enter the displayed four-digit PIN.
-4. Choose a screen/window source, adjust resolution, FPS, bitrate, and audio, then select **Start casting**.
-5. If multicast or broadcast discovery is blocked, use the TV’s displayed IP address. Windows Firewall may ask to allow LanCast on a private network; allow it only on networks you trust.
+1. Install a LanCast TV APK on the Android TV box (allow sideloading if Android asks).
+2. Open **LanCast TV** and keep it open. It shows its LAN IP, TCP port `8989`, the pairing PIN, and the Wi-Fi name when Android exposes it. Newer Android versions may hide the Wi-Fi name without location permission, which LanCast does not request.
+3. Put the TV and laptop on the same Wi-Fi or LAN. In the Windows app, pick the discovered TV or type its IP, then enter the four-digit PIN. Leave **Remember this TV** ticked to skip the PIN next time.
+4. Choose a screen or window, adjust resolution, frame rate, maximum bitrate, codec and audio, then select **Start casting**.
+5. If discovery is blocked, use the IP shown on the TV. Windows Firewall may ask to allow LanCast on a private network; allow it only on networks you trust.
 
-Discovery may not cross subnets or guest Wi-Fi. Router “AP/client isolation” can block devices from communicating even when they share the same Wi-Fi name. In those cases, try a trusted LAN without isolation or use the manual address/USB mode.
+<div align="justify">
+
+Discovery may not cross subnets or guest Wi-Fi, and router "AP/client isolation" can block devices even on the same Wi-Fi name. In those cases use a trusted LAN without isolation, the manual address, or USB mode.
+
+</div>
 
 ## USB/ADB setup
 
-1. Enable Android developer options and USB debugging on the TV, connect the TV box to the Windows laptop with a data-capable USB cable, and accept the debugging authorization prompt on the TV. Some TV builds also require confirming a USB-install prompt or enabling their “install via USB” developer option.
-2. Install Android Platform Tools and ensure `adb` is on `PATH`, or set `ADB_PATH` to the executable. `ANDROID_SDK_ROOT` and `ANDROID_HOME` are also checked.
-3. Refresh the USB device list in LanCast. Select **Install APK…** and choose a LanCast TV APK; the universal APK is the easiest choice for supported ARM TVs. LanCast runs `adb install -r`, detects either the release or CI-debug package name, and attempts to open the receiver after installation. The status message reports whether installation and launch succeeded.
-4. Keep LanCast TV open, enter the PIN shown on the TV, and choose **Connect via USB**. LanCast runs `adb forward tcp:8989 tcp:8989` and connects the sender to the forwarded TV listener at `127.0.0.1:8989`.
-5. Disconnecting removes the temporary ADB forward.
+1. Enable developer options and USB debugging on the TV, connect it to the laptop with a data capable USB cable, and accept the debugging prompt on the TV. Some TVs also need an "install via USB" developer option.
+2. Install Android Platform Tools and make sure `adb` is on `PATH`, or set `ADB_PATH`. `ANDROID_SDK_ROOT` and `ANDROID_HOME` are also checked.
+3. Refresh the USB list in LanCast. **Install APK…** runs `adb install -r`, detects the release or debug package name, and opens the TV app.
+4. Keep LanCast TV open, enter the PIN (not needed for a remembered TV), and choose **Connect via USB**. LanCast runs `adb forward tcp:8989 tcp:8989` and connects to `127.0.0.1:8989`. Disconnecting removes the forward.
 
-If you are using a USB flash drive instead of ADB, copy the universal APK onto it, open it with the TV’s file manager, and approve installation in Android’s package installer. ADB requires an authorized device and suitable Windows USB drivers. USB performance is not literally “zero lag”; it avoids the Wi-Fi route but still depends on device decoding and encoding.
+<div align="justify">
+
+Without ADB, copy the universal APK to a USB drive, open it with the TV's file manager and approve the install. USB mode is not literally zero lag: it avoids Wi-Fi but still depends on encoding and decoding speed.
+
+</div>
+
+## TV remote
+
+| Button | Action |
+| --- | --- |
+| Play/Pause (or Space) | Pause or resume the cast. The PC stops encoding while paused. |
+| Up / Channel up | Ask the PC for 2 Mbps more maximum bitrate |
+| Down / Channel down | Ask the PC for 2 Mbps less maximum bitrate |
+| OK, Info or Menu | Show or hide the stats bar |
+| Mute | Mute or unmute TV audio |
 
 ## Quality guidance
 
-- **2.4 GHz Wi-Fi:** Start at 720p, 30 FPS, and 4–6 Mbps. Reduce to 540p if frames stall or latency builds up. Use a clean 5 GHz network where available for higher settings.
-- **1080p / 60 FPS:** Requires sufficient sender encoder performance, receiver decoder capability, and LAN bandwidth. A TV box may not support the selected profile or frame rate.
-- **Bitrate:** A higher value can preserve detail on a strong network but may increase congestion. The sender bounds its network queue and drops frames rather than intentionally accumulating unlimited delay.
-- These are starting points, not guarantees. The TV overlay and sender status expose available stream and connection statistics.
+- **Adaptive quality** is on by default. The bitrate slider becomes a ceiling and the live bitrate is shown in the session panel.
+- **2.4 GHz Wi-Fi:** start at 720p, 30 FPS and 4 to 6 Mbps. Use 540p if frames stall. A clean 5 GHz network allows higher settings.
+- **1080p at 60 FPS** needs a capable encoder, a capable TV decoder and enough bandwidth. Some TV boxes cannot decode every profile or frame rate.
+- **H.265** gives a better picture at the same bitrate on most hardware, which helps most on weak Wi-Fi.
+- These are starting points, not guarantees. The TV overlay and the sender's session panel show live statistics.
+
+## Security and privacy
+
+- Capture starts only when you press **Start casting**.
+- Media goes directly over the local TCP connection, encrypted with AES-256-GCM. There is no telemetry, cloud relay, account or remote server.
+- Pairing uses SPAKE2 with the PIN, so the PIN never crosses the network and cannot be tested offline from captured traffic. Five wrong PINs lock pairing for 30 seconds and the PIN rotates every 15 minutes.
+- Trust tokens are stored with Windows DPAPI (Electron `safeStorage`) on the PC and in app-private storage with backup disabled on the TV.
+- The sender only connects to private, link-local and loopback addresses. Do not expose TCP port 8989 to the Internet.
+- The only Internet access is the optional TV updater, which reads the public GitHub Releases API over HTTPS.
+- See [`PROTOCOL.md`](PROTOCOL.md) for the full design and its limits.
 
 ## Build from source
 
 ### Android TV
 
-Requirements: JDK 17, Android SDK platform 34/build tools, and Gradle 8.7 installed locally.
+<div align="justify">
+
+Requirements: JDK 17 and the Android SDK (platform 35 and build tools). The repository does not commit binaries, so instead of `gradle-wrapper.jar` it ships `gradlew` and `gradlew.bat` launchers. They download the Gradle version pinned in `gradle/wrapper/gradle-wrapper.properties`, verify its SHA-256 checksum, and run it. If you generate a standard wrapper JAR yourself, the launchers use it instead.
+
+</div>
 
 ```bash
 cd android-tv-receiver
-gradle --no-daemon clean :app:testDebugUnitTest :app:assembleDebug
+./gradlew clean :app:testDebugUnitTest :app:assembleDebug
 ```
 
-The project intentionally does not include a Gradle wrapper JAR. GitHub Actions installs Gradle 8.7 directly with `gradle/actions/setup-gradle@v4`. Debug APKs are generated under `app/build/outputs/apk/debug/`; they are signed with the Android debug key and are for development/testing. Do not distribute those as stable update releases.
+On Windows use `gradlew.bat` with the same arguments. Debug APKs are written to `app/build/outputs/apk/debug/`. They are signed with the Android debug key and are for testing only.
 
 ### Windows sender
 
-Requirements: Node.js 22.12+ and npm. Electron downloads its platform runtime during installation; GitHub Actions performs this on `windows-latest`.
+Requirements: Node.js 22.12 or newer and npm.
 
 ```powershell
 cd windows-sender
@@ -73,39 +139,31 @@ npm test
 npm run dev
 ```
 
-Package on Windows:
+Package on Windows with `npm run dist:win`. The portable EXE and NSIS installer are written to `windows-sender/release/`.
 
-```powershell
-npm run dist:win
-```
+## CI and releases
 
-The portable executable and NSIS installer are written to `windows-sender/release/`. The source tree does not contain a Windows icon binary; the tray icon is generated from vector markup at runtime.
+- `build-android-tv.yml` runs the unit tests (including the shared protocol vectors) and builds debug APKs for every push and pull request.
+- `build-windows.yml` type checks and tests the sender and builds the Windows packages.
+- Pushing a tag such as `v1.1.0` runs `release.yml`, which builds signed APKs and Windows packages, writes `SHA256SUMS.txt`, and publishes a GitHub Release. Tags with a suffix such as `v1.2.0-beta.1` are published as prereleases. The Android `versionCode` is derived from the tag (`major × 10000 + minor × 100 + patch`).
 
-## CI and GitHub Releases
+The release workflow needs these repository secrets for Android signing, and stops if any is missing:
 
-- `build-android-tv.yml` builds debug APKs for universal, `armeabi-v7a`, and `arm64-v8a` and uploads them as workflow artifacts.
-- `build-windows.yml` type-checks/tests the sender and uploads a portable EXE and NSIS installer.
-- Pushing a `v*.*.*` tag triggers `release.yml`, which builds signed release APKs and Windows packages, generates `SHA256SUMS.txt`, and publishes one GitHub Release.
+- `ANDROID_KEYSTORE_BASE64`: the release keystore file, base64 encoded.
+- `ANDROID_KEYSTORE_PASSWORD`: the keystore password.
+- `ANDROID_KEY_ALIAS`: the signing key alias.
+- `ANDROID_KEY_PASSWORD`: the signing key password.
 
-For stable Android release signing, configure these repository Actions secrets:
+<div align="justify">
 
-- `ANDROID_KEYSTORE_BASE64` — base64-encoded release keystore file.
-- `ANDROID_KEYSTORE_PASSWORD` — keystore password.
-- `ANDROID_KEY_ALIAS` — signing key alias.
-- `ANDROID_KEY_PASSWORD` — signing key password.
+Keep the keystore and passwords private and backed up: a different key cannot update an installed release build. The Windows packages are not code signed unless a Windows signing certificate is configured separately. The TV updater reads releases from `rauell1/LanCast`; if the repository moves, update `GITHUB_REPOSITORY` in `android-tv-receiver/app/build.gradle.kts`.
 
-The release workflow fails if any signing secret is missing. Keep the keystore and passwords private and backed up; a different signing key cannot update already-installed release builds. The Windows EXE/installer is not code-signed unless a Windows signing certificate is configured separately.
-
-The receiver’s updater queries the public `rauell1/LanCast` GitHub Releases API over HTTPS. If the repository is moved, update `GITHUB_REPOSITORY` in `android-tv-receiver/app/build.gradle.kts`.
-
-## Privacy and security
-
-- Screen/audio capture is started only when requested from the Windows UI.
-- Media travels directly over the local TCP connection; no telemetry, cloud relay, account, or remote stream server is included.
-- The TV displays a short pairing PIN and rate-limits repeated failed attempts. The Windows sender accepts private/local IP ranges and USB loopback only, so the PIN is not sent to public addresses. The custom LAN protocol is not encrypted; the PIN is not strong protection against a hostile device on the same network. Do not expose TCP port 8989 to the Internet.
-- Public GitHub access is used only by the optional TV updater. Casting itself works without Internet access once both apps are installed and the devices can communicate locally.
-- See `PROTOCOL.md` for framing, discovery, ADB direction, and security details.
+</div>
 
 ## License
 
-LanCast source is licensed under the MIT License. Platform codecs, Electron, Gradle plugins, and other dependencies remain subject to their own terms; review their notices before redistributing packages.
+<div align="justify">
+
+LanCast is licensed under the MIT License. Platform codecs, Electron, BouncyCastle, the noble cryptography libraries, Gradle plugins and other dependencies remain under their own licenses; review their notices before redistributing packages.
+
+</div>

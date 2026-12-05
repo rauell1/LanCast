@@ -1,6 +1,7 @@
 import { FLAG_KEY_FRAME, MESSAGE } from "../shared/protocol";
+import { codecCandidates, codecString } from "./codecs";
 import { calculateEncoderDimensions } from "./encoderDimensions";
-import type { StreamSettings } from "./types";
+import type { StreamSettings, VideoCodecName } from "./types";
 
 interface EncodedChunkLike {
   readonly type: "key" | "delta";
@@ -16,7 +17,8 @@ interface EncoderConfigLike {
   framerate: number;
   latencyMode: "realtime" | "quality";
   hardwareAcceleration: "prefer-hardware" | "prefer-software";
-  avc: { format: "annexb" };
+  avc?: { format: "annexb" };
+  hevc?: { format: "annexb" };
 }
 interface EncoderLike {
   readonly state: "unconfigured" | "configured" | "closed";
@@ -36,13 +38,27 @@ interface EncoderConstructorLike {
 
 const MAX_ENCODER_QUEUE = 3;
 
+export interface CaptureStats { sentFrames: number; droppedFrames: number }
+
 export interface CaptureSession {
   audioAvailable: boolean;
+  codec: VideoCodecName;
+  readonly bitrateMbps: number;
+  readonly paused: boolean;
+  /** Changes the live encoder bitrate without restarting capture. */
+  setBitrate(mbps: number): void;
+  requestKeyFrame(): void;
+  pause(): void;
+  resume(): void;
+  /** Resends the stream configuration and a keyframe, used after a reconnect. */
+  resync(): Promise<void>;
+  /** Returns and resets frame counters since the previous call. */
+  takeStats(): CaptureStats;
   stop(): Promise<void>;
 }
 
 /** Capture and encode loop. It is started only from the user's Start Casting action. */
-export async function startCapture(settings: StreamSettings): Promise<CaptureSession> {
+export async function startCapture(settings: StreamSettings, receiverCodecs: readonly VideoCodecName[] = ["h264"]): Promise<CaptureSession> {
   const maxHeight = settings.resolution;
   const stream = await navigator.mediaDevices.getDisplayMedia({
     video: {
@@ -113,31 +129,44 @@ export async function startCapture(settings: StreamSettings): Promise<CaptureSes
     throw new Error("This Electron runtime does not provide WebCodecs H.264 encoding.");
   }
 
-  const baseConfig: Omit<EncoderConfigLike, "hardwareAcceleration"> = {
-    codec: `avc1.4200${settings.resolution === 1080 ? (settings.fps === 60 ? "2A" : "28") : settings.fps === 60 ? "20" : "1F"}`,
-    width: frameWidth,
-    height: frameHeight,
-    bitrate: Math.round(settings.bitrateMbps * 1_000_000),
-    framerate: settings.fps,
-    latencyMode: settings.lowLatency ? "realtime" : "quality",
-    avc: { format: "annexb" },
-  };
   let selectedConfig: EncoderConfigLike | null = null;
-  for (const hardwareAcceleration of ["prefer-hardware", "prefer-software"] as const) {
-    const candidate = { ...baseConfig, hardwareAcceleration };
-    try {
-      if ((await Encoder.isConfigSupported(candidate)).supported) {
-        selectedConfig = candidate;
-        break;
-      }
-    } catch { /* Try the next encoder implementation. */ }
+  let selectedCodec: VideoCodecName = "h264";
+  search: for (const codec of codecCandidates(settings.codec, receiverCodecs)) {
+    const baseConfig: Omit<EncoderConfigLike, "hardwareAcceleration"> = {
+      codec: codecString(codec, settings.resolution, settings.fps),
+      width: frameWidth,
+      height: frameHeight,
+      bitrate: Math.round(settings.bitrateMbps * 1_000_000),
+      framerate: settings.fps,
+      latencyMode: settings.lowLatency ? "realtime" : "quality",
+      ...(codec === "h265" ? { hevc: { format: "annexb" as const } } : { avc: { format: "annexb" as const } }),
+    };
+    // HEVC is only worth it with a hardware encoder; H.264 may fall back to software.
+    const accelerations = codec === "h265" ? (["prefer-hardware"] as const) : (["prefer-hardware", "prefer-software"] as const);
+    for (const hardwareAcceleration of accelerations) {
+      const candidate = { ...baseConfig, hardwareAcceleration };
+      try {
+        if ((await Encoder.isConfigSupported(candidate)).supported) {
+          selectedConfig = candidate;
+          selectedCodec = codec;
+          break search;
+        }
+      } catch { /* Try the next encoder implementation. */ }
+    }
   }
   if (!selectedConfig) {
     releaseCapture();
-    throw new Error("No H.264 encoder is available in this Windows/Electron environment.");
+    throw new Error(settings.codec === "h265"
+      ? "No H.265 or H.264 encoder is available in this Windows/Electron environment."
+      : "No H.264 encoder is available in this Windows/Electron environment.");
   }
+  let activeConfig: EncoderConfigLike = selectedConfig;
 
   let stopped = false;
+  let paused = false;
+  let forceKeyFrame = false;
+  let sentFrames = 0;
+  let droppedFrames = 0;
   let pendingVideo = 0;
   let pendingAudio = 0;
   let frameCount = 0;
@@ -157,13 +186,27 @@ export async function startCapture(settings: StreamSettings): Promise<CaptureSes
   const send = async (type: number, flags: number, timestampUs: number, bytes: Uint8Array, kind: "video" | "audio") => {
     if (stopped) return;
     if (kind === "video") {
-      if (pendingVideo >= 3) return;
+      if (pendingVideo >= 3) {
+        droppedFrames++;
+        if (flags & FLAG_KEY_FRAME) forceKeyFrame = true;
+        return;
+      }
       pendingVideo++;
     } else {
       if (pendingAudio >= 3) return;
       pendingAudio++;
     }
-    try { await window.lancast.cast.sendPacket(type, flags, timestampUs, bytes); }
+    try {
+      const accepted = await window.lancast.cast.sendPacket(type, flags, timestampUs, bytes);
+      if (kind === "video") {
+        if (accepted) sentFrames++;
+        else {
+          droppedFrames++;
+          // A lost keyframe leaves the TV unable to decode until the next one, so ask for it now.
+          forceKeyFrame = true;
+        }
+      }
+    }
     catch { /* A network close is surfaced by CastSession status. */ }
     finally {
       if (kind === "video") pendingVideo--;
@@ -180,7 +223,7 @@ export async function startCapture(settings: StreamSettings): Promise<CaptureSes
       },
       error: (error) => { void stopInternal(); console.error("LanCast encoder error", error); },
     });
-    encoder.configure(selectedConfig);
+    encoder.configure(activeConfig);
   } catch (error) {
     releaseCapture();
     throw new Error(`Could not start H.264 encoder: ${(error as Error).message}`);
@@ -205,15 +248,16 @@ export async function startCapture(settings: StreamSettings): Promise<CaptureSes
   const drawAndEncode = (timestamp: number) => {
     if (stopped) return;
     const now = performance.now();
-    if (now - lastVideoTime >= frameIntervalMs && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && (encoder.encodeQueueSize ?? 0) < MAX_ENCODER_QUEUE) {
+    if (!paused && now - lastVideoTime >= frameIntervalMs && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && (encoder.encodeQueueSize ?? 0) < MAX_ENCODER_QUEUE) {
       lastVideoTime = now;
       try {
         context.drawImage(video, 0, 0, frameWidth, frameHeight);
         const timestampUs = Math.round(now * 1_000);
         const frame = new Frame(canvas, { timestamp: timestampUs });
-        const keyFrame = frameCount === 0 || frameCount % Math.max(settings.fps * 2, 1) === 0;
+        const keyFrame = forceKeyFrame || frameCount === 0 || frameCount % Math.max(settings.fps * 2, 1) === 0;
         try {
           encoder.encode(frame, { keyFrame });
+          if (keyFrame) forceKeyFrame = false;
           frameCount++;
         } finally { frame.close(); }
       } catch (error) {
@@ -234,7 +278,7 @@ export async function startCapture(settings: StreamSettings): Promise<CaptureSes
       audioProcessor.onaudioprocess = (event) => {
         const output = event.outputBuffer;
         for (let channel = 0; channel < output.numberOfChannels; channel++) output.getChannelData(channel).fill(0);
-        if (!mediaReady || stopped || pendingAudio >= 3) return;
+        if (!mediaReady || stopped || paused || pendingAudio >= 3) return;
         const left = event.inputBuffer.getChannelData(0);
         const right = event.inputBuffer.numberOfChannels > 1 ? event.inputBuffer.getChannelData(1) : left;
         const pcm = new Uint8Array(left.length * 4);
@@ -262,18 +306,20 @@ export async function startCapture(settings: StreamSettings): Promise<CaptureSes
     }
   }
 
-  const configPayload = new TextEncoder().encode(JSON.stringify({
+  const configPayload = () => new TextEncoder().encode(JSON.stringify({
     width: frameWidth,
     height: frameHeight,
-    videoCodec: "h264",
+    videoCodec: selectedCodec,
     audioCodec: "pcm_s16le",
     audioSampleRate: 48_000,
     audioChannels: 2,
     fps: settings.fps,
-    bitrateMbps: settings.bitrateMbps,
+    bitrateMbps: Math.min(15, Math.max(2, Math.round(activeConfig.bitrate / 100_000) / 10)),
     systemAudio: audioAvailable,
   }));
-  try { await window.lancast.cast.sendPacket(MESSAGE.CONFIG, 0, 0, configPayload); }
+  try {
+    if (!await window.lancast.cast.sendPacket(MESSAGE.CONFIG, 0, 0, configPayload())) throw new Error("the TV connection is not ready");
+  }
   catch (error) {
     await stopInternal();
     throw new Error(`Could not configure the TV stream: ${(error as Error).message}`);
@@ -293,6 +339,37 @@ export async function startCapture(settings: StreamSettings): Promise<CaptureSes
 
   return {
     audioAvailable,
+    codec: selectedCodec,
+    get bitrateMbps() { return activeConfig.bitrate / 1_000_000; },
+    get paused() { return paused; },
+    setBitrate: (mbps: number) => {
+      if (stopped || !Number.isFinite(mbps) || mbps <= 0) return;
+      const bitrate = Math.round(mbps * 1_000_000);
+      if (bitrate === activeConfig.bitrate) return;
+      activeConfig = { ...activeConfig, bitrate };
+      try {
+        encoder.configure(activeConfig);
+        forceKeyFrame = true;
+      } catch (error) { console.warn("LanCast could not change the encoder bitrate", error); }
+    },
+    requestKeyFrame: () => { forceKeyFrame = true; },
+    pause: () => { paused = true; },
+    resume: () => {
+      if (!paused) return;
+      paused = false;
+      forceKeyFrame = true;
+    },
+    resync: async () => {
+      if (stopped) return;
+      await window.lancast.cast.sendPacket(MESSAGE.CONFIG, 0, 0, configPayload());
+      forceKeyFrame = true;
+    },
+    takeStats: () => {
+      const stats = { sentFrames, droppedFrames };
+      sentFrames = 0;
+      droppedFrames = 0;
+      return stats;
+    },
     stop: async () => {
       await stopInternal();
       await window.lancast.cast.disconnect();

@@ -38,8 +38,20 @@ describe("LanCast binary protocol", () => {
     const huge = new Uint8Array(20);
     const view = new DataView(huge.buffer);
     view.setUint32(0, 0x4c435354, false);
-    view.setUint8(4, 1);
+    view.setUint8(4, 2);
     view.setUint32(16, 9 * 1024 * 1024, false);
     expect(() => parsePackets(huge)).toThrow(/size limit/);
+  });
+
+  it("explains when the TV still speaks protocol 1", () => {
+    const legacy = encodePacket({ type: MESSAGE.REJECT, flags: 0, timestampUs: 0, payload: new Uint8Array() });
+    legacy[4] = 1;
+    expect(() => parsePackets(legacy)).toThrow(/older LanCast TV app/);
+  });
+
+  it("keeps the header bytes for authenticated decryption", () => {
+    const encoded = encodePacket({ type: MESSAGE.CONTROL, flags: 0, timestampUs: 7, payload: new Uint8Array([1]) });
+    const [packet] = parsePackets(encoded).packets;
+    expect(packet.header).toEqual(encoded.slice(0, 20));
   });
 });

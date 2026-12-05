@@ -1,0 +1,34 @@
+#!/usr/bin/env sh
+# LanCast Gradle launcher.
+# The repository does not commit binaries, so there is no gradle-wrapper.jar. If one is present
+# (for example generated locally with `gradle wrapper`), it is used. Otherwise this script downloads
+# the Gradle version pinned in gradle/wrapper/gradle-wrapper.properties, verifies its SHA-256, and runs it.
+set -eu
+APP_DIR=$(cd "$(dirname "$0")" && pwd)
+PROPS="$APP_DIR/gradle/wrapper/gradle-wrapper.properties"
+JAR="$APP_DIR/gradle/wrapper/gradle-wrapper.jar"
+if [ -f "$JAR" ]; then
+  exec java -classpath "$JAR" org.gradle.wrapper.GradleWrapperMain "$@"
+fi
+url=$(sed -n 's/^distributionUrl=//p' "$PROPS" | sed 's/\\:/:/g')
+sum=$(sed -n 's/^distributionSha256Sum=//p' "$PROPS")
+name=$(basename "$url" .zip)
+version=${name#gradle-}
+version=${version%-bin}
+home="${GRADLE_USER_HOME:-$HOME/.gradle}/lancast-dists/$name"
+if [ ! -x "$home/gradle-$version/bin/gradle" ]; then
+  mkdir -p "$home"
+  tmp="$home/download.zip"
+  echo "Downloading Gradle $version from $url"
+  if command -v curl >/dev/null 2>&1; then curl -fL --retry 3 -o "$tmp" "$url"; else wget -O "$tmp" "$url"; fi
+  if command -v sha256sum >/dev/null 2>&1; then actual=$(sha256sum "$tmp"); else actual=$(shasum -a 256 "$tmp"); fi
+  actual=${actual%% *}
+  if [ "$actual" != "$sum" ]; then
+    echo "Checksum mismatch for $url (expected $sum, got $actual)" >&2
+    rm -f "$tmp"
+    exit 1
+  fi
+  unzip -q -o "$tmp" -d "$home"
+  rm -f "$tmp"
+fi
+exec "$home/gradle-$version/bin/gradle" "$@"

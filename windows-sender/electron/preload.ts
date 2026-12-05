@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { AdbDevice, CaptureSource, CastStatus, LanCastApi, ReceiverDevice } from "../src/types";
+import type { AdbDevice, CaptureSource, CastStatus, LanCastApi, PairResult, ReceiverDevice, RemoteAction, TrustedReceiver } from "../src/types";
 
 const api: LanCastApi = {
   sources: {
@@ -7,7 +7,7 @@ const api: LanCastApi = {
     select: (id) => ipcRenderer.invoke("sources:select", id) as Promise<void>,
   },
   cast: {
-    connect: (host, port, pin) => ipcRenderer.invoke("cast:connect", host, port, pin) as Promise<void>,
+    connect: (request) => ipcRenderer.invoke("cast:connect", request) as Promise<PairResult>,
     sendPacket: (type, flags, timestampUs, payload) => ipcRenderer.invoke("cast:sendPacket", type, flags, timestampUs, payload) as Promise<boolean>,
     disconnect: () => ipcRenderer.invoke("cast:disconnect") as Promise<void>,
     onStatus: (callback) => {
@@ -15,6 +15,16 @@ const api: LanCastApi = {
       ipcRenderer.on("cast:status", listener);
       return () => ipcRenderer.removeListener("cast:status", listener);
     },
+    onControl: (callback) => {
+      const listener = (_event: Electron.IpcRendererEvent, value: RemoteAction) => callback(value);
+      ipcRenderer.on("cast:control", listener);
+      return () => ipcRenderer.removeListener("cast:control", listener);
+    },
+  },
+  trust: {
+    list: () => ipcRenderer.invoke("trust:list") as Promise<TrustedReceiver[]>,
+    forget: (receiverId) => ipcRenderer.invoke("trust:forget", receiverId) as Promise<void>,
+    forgetAll: () => ipcRenderer.invoke("trust:forgetAll") as Promise<void>,
   },
   capture: {
     prepare: (sourceId, systemAudio) => ipcRenderer.invoke("capture:prepare", sourceId, systemAudio) as Promise<void>,
