@@ -26,7 +26,24 @@ jobs:
           gradle-version: '8.7'
       - name: Build debug APKs (universal and ARM ABIs)
         working-directory: android-tv-receiver
-        run: gradle --no-daemon clean :app:testDebugUnitTest :app:assembleDebug
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle --no-daemon clean :app:testDebugUnitTest :app:assembleDebug 2>&1 | tee "$RUNNER_TEMP/lancast-android-build.log"
+      - name: Surface Android build diagnostics
+        if: failure()
+        shell: bash
+        run: |
+          LOG_FILE="$RUNNER_TEMP/lancast-android-build.log"
+          if [[ ! -f "$LOG_FILE" ]]; then exit 0; fi
+          mapfile -t details < <(grep -E '(^e: |^FAILURE:|^\* What went wrong:|^> Task |^Execution failed for task|^Caused by:|error:)' "$LOG_FILE" | tail -n 15 || true)
+          if [[ ${#details[@]} -eq 0 ]]; then mapfile -t details < <(tail -n 10 "$LOG_FILE"); fi
+          for line in "${details[@]}"; do
+            line=${line//'%'/'%25'}
+            line=${line//$'\r'/'%0D'}
+            line=${line//$'\n'/'%0A'}
+            printf '::error::%s\n' "$line"
+          done
       - name: Name APK artifacts
         shell: bash
         run: |
