@@ -8,13 +8,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -95,13 +95,8 @@ fun CastSurfaceScreen(
 
     val latencyLabel = latencyMs?.let { "~${it.toInt()} ms one-way" } ?: "latency n/a"
     val ratio = if (width > 0 && height > 0) width.toFloat() / height.toFloat() else 16f / 9f
-    val surfaceModifier = when (scaleMode.value) {
-        DisplayScaleMode.FIT -> Modifier.fillMaxHeight().aspectRatio(ratio, matchHeightConstraintsFirst = true)
-        DisplayScaleMode.FILL -> Modifier.fillMaxSize()
-        DisplayScaleMode.OVERSCAN_SAFE -> Modifier.fillMaxHeight(0.95f).aspectRatio(ratio, matchHeightConstraintsFirst = true)
-    }
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier.fillMaxSize().background(Color.Black)
             .focusRequester(focus)
             .onKeyEvent { event ->
@@ -157,6 +152,15 @@ fun CastSurfaceScreen(
             .focusable(),
         contentAlignment = Alignment.Center
     ) {
+        val screenRatio = if (maxHeight.value > 0f) maxWidth.value / maxHeight.value else 16f / 9f
+        val scaleFactor = if (scaleMode.value == DisplayScaleMode.OVERSCAN_SAFE) 0.95f else 1f
+        val surfaceModifier = if (scaleMode.value == DisplayScaleMode.FILL) {
+            Modifier.fillMaxSize()
+        } else {
+            val targetW = if (ratio > screenRatio) maxWidth * scaleFactor else maxHeight * ratio * scaleFactor
+            val targetH = if (ratio > screenRatio) (maxWidth / ratio) * scaleFactor else maxHeight * scaleFactor
+            Modifier.size(width = targetW, height = targetH)
+        }
         AndroidView(
             modifier = surfaceModifier,
             factory = {

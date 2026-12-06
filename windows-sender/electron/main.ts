@@ -143,6 +143,7 @@ function registerIpc(): void {
     return session.send(type, flags, timestamp, payload);
   });
   ipcMain.handle("cast:disconnect", async () => { await session.disconnect(); });
+  ipcMain.handle("discovery:scan", async () => discovery.scanLan());
   ipcMain.handle("adb:list", async () => listAdbDevices());
   ipcMain.handle("adb:forward", async (_event, serial: unknown) => {
     if (typeof serial !== "string") throw new Error("Choose a USB device first.");

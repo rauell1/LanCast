@@ -150,6 +150,7 @@ class HardwareVideoDecoder(
                 if (supportsLowLatency) format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
             }
             decoder.configure(format, target, null, 0)
+            try { decoder.setVideoScalingMode(MediaCodec.VIDEO_SCALING_MODE_SCALE_TO_FIT) } catch (_: Exception) { }
             decoder.start()
             val info = MediaCodec.BufferInfo()
             while (running.get() && target.isValid) {

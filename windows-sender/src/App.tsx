@@ -107,6 +107,7 @@ export default function App() {
   const [adbDevices, setAdbDevices] = useState<AdbDevice[]>([]);
   const [selectedAdbSerial, setSelectedAdbSerial] = useState("");
   const [busy, setBusy] = useState(false);
+  const [scanningLan, setScanningLan] = useState(false);
   const [captureReady, setCaptureReady] = useState(false);
   const [casting, setCasting] = useState(false);
   const [notice, setNotice] = useState("");
@@ -179,14 +180,22 @@ export default function App() {
   }, [selectedSourceId, settings.systemAudio]);
 
   const hotSwapCapture = useCallback(async (nextSourceId: string, nextSettings: StreamSettings) => {
-    if (!captureRef.current || !statusRef.current.paired || swappingRef.current || !nextSourceId) return;
+    const previous = captureRef.current;
+    if (!previous || !statusRef.current.paired || swappingRef.current || !nextSourceId) return;
     swappingRef.current = true;
     try {
-      const wasPaused = captureRef.current.paused;
-      await captureRef.current.stop(false);
-      captureRef.current = null;
+      const wasPaused = previous.paused;
+      // Make-before-break: prepare & warm up the new capture while the old stream keeps feeding the TV.
       await window.lancast.capture.prepare(nextSourceId, nextSettings.systemAudio);
-      const stream = await startCapture(nextSettings, statusRef.current.codecs, statusRef.current.audioCodecs);
+      const stream = await startCapture(
+        nextSettings,
+        statusRef.current.codecs,
+        statusRef.current.audioCodecs,
+        async () => {
+          captureRef.current = null;
+          await previous.stop(false);
+        },
+      );
       if (wasPaused) stream.pause();
       captureRef.current = stream;
       controllerRef.current = nextSettings.adaptive ? new AdaptiveBitrateController(nextSettings.bitrateMbps) : null;
@@ -294,7 +303,12 @@ export default function App() {
     });
     const stopDiscovery = window.lancast.discovery.onDevices((next) => {
       setDevices(next);
-      setSelectedDeviceId((current) => current && next.some((device) => device.id === current) ? current : next[0]?.id ?? "");
+      setSelectedDeviceId((current) => {
+        const chosen = current && next.some((device) => device.id === current) ? current : next[0]?.id ?? "";
+        const found = next.find((device) => device.id === chosen);
+        if (found) setManualIp((ip) => ip.trim() ? ip : found.ip);
+        return chosen;
+      });
     });
     const stopControl = window.lancast.cast.onControl((action) => handleRemote(action));
     const stopTray = window.lancast.cast.onTrayCommand((command: TrayCommand) => {
@@ -397,6 +411,19 @@ export default function App() {
       saveLastTarget(host, port, result.receiverName);
     } catch (error) { setNotice(`Could not connect: ${messageOf(error)}`); }
     finally { setBusy(false); }
+  };
+
+  const scanLanNow = async () => {
+    setScanningLan(true);
+    setNotice("");
+    try {
+      const count = await window.lancast.discovery.scanNow();
+      if (count === 0) setNotice("No LanCast TVs found on your local subnet. Make sure LanCast TV is open on the same Wi-Fi.");
+    } catch (error) {
+      setNotice(`Network scan failed: ${messageOf(error)}`);
+    } finally {
+      setScanningLan(false);
+    }
   };
 
   const connectWifi = async () => {
@@ -551,6 +578,8 @@ export default function App() {
             paired={status.paired}
             busy={busy}
             onConnectWifi={() => void connectWifi()}
+            scanningLan={scanningLan}
+            onScanLan={() => void scanLanNow()}
             lastTarget={lastTarget}
             onReconnectLast={() => void reconnectLast()}
             adbDevices={adbDevices}

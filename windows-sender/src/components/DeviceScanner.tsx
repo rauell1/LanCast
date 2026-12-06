@@ -15,6 +15,8 @@ interface Props {
   paired: boolean;
   busy: boolean;
   onConnectWifi: () => void;
+  scanningLan: boolean;
+  onScanLan: () => void;
   lastTarget: LastTarget | null;
   onReconnectLast: () => void;
   adbDevices: AdbDevice[];
@@ -42,7 +44,12 @@ export function DeviceScanner(props: Props) {
           <span className="eyebrow">01 · RECEIVER</span>
           <h2>Choose your TV</h2>
         </div>
-        <span className={`connection-dot ${props.paired ? "is-online" : props.connected ? "is-pending" : ""}`} title={props.status} />
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <button className="button button-quiet small-button" onClick={props.onScanLan} disabled={props.scanningLan}>
+            {props.scanningLan ? "Scanning…" : "Scan network"}
+          </button>
+          <span className={`connection-dot ${props.paired ? "is-online" : props.connected ? "is-pending" : ""}`} title={props.status} />
+        </div>
       </div>
       <div className="device-list" role="listbox" aria-label="Discovered LanCast receivers">
         {props.devices.length === 0 ? (

@@ -1,13 +1,23 @@
 import { createSocket, Socket } from "node:dgram";
+import net from "node:net";
+import os from "node:os";
 import mdns from "multicast-dns";
+import { concatBytes, encodePacket, MESSAGE, parsePackets } from "../shared/protocol";
 import type { ReceiverDevice } from "../src/types";
 
 type DeviceListener = (devices: ReceiverDevice[]) => void;
+
+const RECEIVER_PORT = 8989;
+const PROBE_TIMEOUT_MS = 350;
+const PROBE_CONCURRENCY = 40;
+const SCAN_SENDER_ID = "lancast-scan-00000001";
 
 export class ReceiverDiscovery {
   private udp: Socket | null = null;
   private mdnsClient: ReturnType<typeof mdns> | null = null;
   private timer: NodeJS.Timeout | null = null;
+  private autoScanTimer: NodeJS.Timeout | null = null;
+  private scanning = false;
   private readonly devices = new Map<string, ReceiverDevice>();
   private listener: DeviceListener | null = null;
 
@@ -28,16 +38,46 @@ export class ReceiverDiscovery {
       const client = mdns();
       this.mdnsClient = client;
       client.on("response", (packet: any) => this.readMdnsResponse(packet));
-      client.on("error", () => { /* UDP beacon/manual IP remain available. */ });
+      client.on("error", () => { /* UDP beacon/LAN scan/manual IP remain available. */ });
       client.query([{ name: "_lancast._tcp.local", type: "PTR" }]);
       this.timer = setInterval(() => {
         this.expireOldDevices();
         try { client.query([{ name: "_lancast._tcp.local", type: "PTR" }]); } catch { /* Socket may be closing. */ }
       }, 2_500);
     } catch { this.mdnsClient = null; }
+
+    // If neither mDNS nor UDP broadcast found a TV within 1.5s, actively scan the local LAN subnet (works 100% offline).
+    this.autoScanTimer = setTimeout(() => {
+      this.autoScanTimer = null;
+      if (this.devices.size === 0) void this.scanLan();
+    }, 1_500);
+  }
+
+  /** Actively probes the local /24 subnet(s) for LanCast TVs on port 8989. Works offline and across routers that block broadcasts. */
+  async scanLan(): Promise<number> {
+    if (this.scanning) return this.devices.size;
+    this.scanning = true;
+    try {
+      const targets = listLocalSubnetCandidates();
+      let index = 0;
+      const worker = async () => {
+        while (index < targets.length) {
+          const ip = targets[index++];
+          const found = await probeReceiver(ip, RECEIVER_PORT);
+          if (found) this.remember(found);
+        }
+      };
+      const workers = Array.from({ length: Math.min(PROBE_CONCURRENCY, targets.length) }, () => worker());
+      await Promise.all(workers);
+      return this.devices.size;
+    } finally {
+      this.scanning = false;
+    }
   }
 
   stop(): void {
+    if (this.autoScanTimer) clearTimeout(this.autoScanTimer);
+    this.autoScanTimer = null;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     try { this.udp?.close(); } catch { /* Already closed. */ }
@@ -77,14 +117,93 @@ export class ReceiverDiscovery {
   }
 
   private expireOldDevices(): void {
-    const cutoff = Date.now() - 8_000;
-    for (const [id, device] of this.devices) if (device.lastSeen < cutoff) this.devices.delete(id);
+    const now = Date.now();
+    for (const [id, device] of this.devices) {
+      const ttl = device.source === "LAN" ? 45_000 : 8_000;
+      if (now - device.lastSeen > ttl) this.devices.delete(id);
+    }
     this.publish();
   }
 
   private publish(): void {
     this.listener?.([...this.devices.values()].sort((a, b) => a.name.localeCompare(b.name)));
   }
+}
+
+function listLocalSubnetCandidates(): string[] {
+  const seenSubnets = new Set<string>();
+  const ownIps = new Set<string>();
+  const interfaces = os.networkInterfaces();
+  for (const entries of Object.values(interfaces)) {
+    for (const info of entries ?? []) {
+      if (info.family !== "IPv4" || info.internal) continue;
+      const parts = info.address.split(".").map(Number);
+      const [first, second] = parts;
+      const isPrivate = first === 10 || (first === 172 && second >= 16 && second <= 31) ||
+        (first === 192 && second === 168) || (first === 100 && second >= 64 && second <= 127);
+      if (!isPrivate) continue;
+      ownIps.add(info.address);
+      const prefix = `${parts[0]}.${parts[1]}.${parts[2]}`;
+      if (seenSubnets.size < 3) seenSubnets.add(prefix);
+    }
+  }
+  const candidates: string[] = [];
+  for (const prefix of seenSubnets) {
+    for (let host = 1; host <= 254; host++) {
+      const ip = `${prefix}.${host}`;
+      if (!ownIps.has(ip)) candidates.push(ip);
+    }
+  }
+  return candidates;
+}
+
+function probeReceiver(ip: string, port: number): Promise<ReceiverDevice | null> {
+  return new Promise((resolve) => {
+    const socket = new net.Socket();
+    let done = false;
+    let buffer: Uint8Array = new Uint8Array(0);
+    const finish = (device: ReceiverDevice | null) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(device);
+    };
+    const timer = setTimeout(() => finish(null), PROBE_TIMEOUT_MS);
+    socket.once("error", () => finish(null));
+    socket.once("close", () => finish(null));
+    socket.once("connect", () => {
+      const hello = new TextEncoder().encode(JSON.stringify({ protocol: 2, senderId: SCAN_SENDER_ID, senderName: "LanCast Scan" }));
+      socket.write(Buffer.from(encodePacket({ type: MESSAGE.HELLO, flags: 0, timestampUs: 0, payload: hello })));
+    });
+    socket.on("data", (chunk) => {
+      try {
+        buffer = concatBytes(buffer, new Uint8Array(chunk));
+        const parsed = parsePackets(buffer);
+        buffer = parsed.remainder;
+        for (const packet of parsed.packets) {
+          if (packet.type === MESSAGE.PAIR_INFO) {
+            const info = JSON.parse(new TextDecoder().decode(packet.payload)) as Record<string, unknown>;
+            const receiverId = typeof info.receiverId === "string" && RECEIVER_ID.test(info.receiverId) ? info.receiverId : undefined;
+            const name = typeof info.receiverName === "string" && info.receiverName.trim() ? info.receiverName.trim().slice(0, 80) : `LanCast TV (${ip})`;
+            finish({
+              id: `${ip}:${port}`,
+              name,
+              ip,
+              port,
+              source: "LAN",
+              lastSeen: Date.now(),
+              ...(receiverId ? { receiverId } : {}),
+            });
+            return;
+          }
+        }
+      } catch {
+        finish(null);
+      }
+    });
+    socket.connect(port, ip);
+  });
 }
 
 export function parseUdpBeacon(message: string, remoteAddress: string, now = Date.now()): ReceiverDevice | null {

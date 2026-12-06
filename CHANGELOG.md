@@ -2,6 +2,13 @@
 
 All notable changes to LanCast are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.2.4]
+
+### Improved
+- **Full-screen app window scaling on TV:** Uses `BoxWithConstraints` exact aspect-ratio sizing plus `MediaCodec.VIDEO_SCALING_MODE_SCALE_TO_FIT` so even small or non-16:9 app windows scale smoothly to fill the TV screen.
+- **Seamless make-before-break display switching:** Warms up the new display/window capture and caches encoder capability checks before stopping the active stream, cutting switch lag dramatically (100% offline).
+- **Active LAN subnet auto-discovery:** Automatically scans the local subnet on port `8989` (and adds a **Scan network** button) to find any LanCast TV on the same Wi-Fi/LAN—even when routers block mDNS/UDP broadcasts or without an internet connection—and auto-fills the TV's IP.
+
 ## [1.2.3]
 
 ### Improved

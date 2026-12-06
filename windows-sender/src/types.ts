@@ -15,7 +15,7 @@ export interface CaptureSource {
   appIcon?: string;
   displayIndex?: number;
 }
-export interface ReceiverDevice { id: string; name: string; ip: string; port: number; source: "UDP" | "mDNS"; lastSeen: number; receiverId?: string }
+export interface ReceiverDevice { id: string; name: string; ip: string; port: number; source: "UDP" | "mDNS" | "LAN"; lastSeen: number; receiverId?: string }
 export interface AdbDevice { serial: string; state: string; details: string }
 export interface TrustedReceiver { receiverId: string; name: string; pairedAt: number }
 
@@ -106,6 +106,7 @@ export interface LanCastApi {
   };
   discovery: {
     onDevices(callback: (devices: ReceiverDevice[]) => void): () => void;
+    scanNow(): Promise<number>;
   };
   adb: {
     listDevices(): Promise<AdbDevice[]>;

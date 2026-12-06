@@ -89,6 +89,7 @@ const AUDIO_SAMPLE_RATE = 48_000;
 const AUDIO_CHANNELS = 2;
 const OPUS_FRAME_SAMPLES = 960; // 20 ms at 48 kHz
 const OPUS_BITRATE = 128_000;
+const encoderSupportCache = new Map<string, boolean>();
 
 /**
  * AudioWorklet processor source that packs 20 ms (960-sample) stereo float32 planar frames
@@ -171,6 +172,7 @@ export async function startCapture(
   settings: StreamSettings,
   receiverCodecs: readonly VideoCodecName[] = ["h264"],
   receiverAudioCodecs: readonly AudioCodecName[] = ["pcm_s16le"],
+  onBeforeSendConfig?: () => Promise<void> | void,
 ): Promise<CaptureSession> {
   const maxHeight = settings.resolution;
   const stream = await navigator.mediaDevices.getDisplayMedia({
@@ -308,13 +310,25 @@ export async function startCapture(
     const accelerations = codec === "h264" ? (["prefer-hardware", "prefer-software"] as const) : (["prefer-hardware"] as const);
     for (const hardwareAcceleration of accelerations) {
       const candidate = { ...baseConfig, hardwareAcceleration };
+      const cacheKey = `${candidate.codec}|${candidate.width}x${candidate.height}|${candidate.framerate}|${candidate.latencyMode}|${hardwareAcceleration}`;
+      const cached = encoderSupportCache.get(cacheKey);
+      if (cached === true) {
+        selectedConfig = candidate;
+        selectedCodec = codec;
+        break search;
+      }
+      if (cached === false) continue;
       try {
-        if ((await Encoder.isConfigSupported(candidate)).supported) {
+        const supported = (await Encoder.isConfigSupported(candidate)).supported;
+        encoderSupportCache.set(cacheKey, supported);
+        if (supported) {
           selectedConfig = candidate;
           selectedCodec = codec;
           break search;
         }
-      } catch { /* Try the next encoder implementation. */ }
+      } catch {
+        encoderSupportCache.set(cacheKey, false);
+      }
     }
   }
   if (!selectedConfig) {
@@ -648,6 +662,8 @@ export async function startCapture(
     systemAudio: audioAvailable,
   }));
   try {
+    // Allow callers to stop an existing stream right before sending the new CONFIG for zero-gap switching.
+    if (onBeforeSendConfig) await onBeforeSendConfig();
     if (!await window.lancast.cast.sendPacket(MESSAGE.CONFIG, 0, 0, configPayload())) throw new Error("the TV connection is not ready");
   }
   catch (error) {
