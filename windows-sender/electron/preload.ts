@@ -53,7 +53,7 @@ const api: LanCastApi = {
       ipcRenderer.on("discovery:devices", listener);
       return () => ipcRenderer.removeListener("discovery:devices", listener);
     },
-    scanNow: () => ipcRenderer.invoke("discovery:scan") as Promise<number>,
+    scanNow: (knownHosts) => ipcRenderer.invoke("discovery:scan", knownHosts) as Promise<number>,
   },
   adb: {
     listDevices: () => ipcRenderer.invoke("adb:list") as Promise<AdbDevice[]>,

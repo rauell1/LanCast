@@ -38,6 +38,9 @@ class ReceiverHandshake(
     /** Thrown after a REJECT has been sent; the message is safe to show on screen. */
     class Rejected(message: String) : IOException(message)
 
+    /** Thrown when a LAN discovery probe only wanted PAIR_INFO and disconnected cleanly. */
+    class ProbeCompleted : IOException("Discovery probe completed")
+
     @Throws(IOException::class)
     fun run(input: DataInputStream, output: DataOutputStream): Session {
         val hello = expect(input, CastProtocol.Type.HELLO, output)
@@ -54,6 +57,7 @@ class ReceiverHandshake(
             .put("pinLocked", pinManager.isLocked())
             .put("codecs", JSONArray(codecs))
             .put("audioCodecs", JSONArray(audioCodecs)))
+        if (senderId == "lancast-scan-00000001") throw ProbeCompleted()
 
         val pake = expect(input, CastProtocol.Type.PAKE, output)
         val mode = when (pake.optString("auth")) {

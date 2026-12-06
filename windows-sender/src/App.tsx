@@ -330,6 +330,9 @@ export default function App() {
     void refreshSources();
     void refreshAdb();
     void refreshTrusted();
+    // Kick off a fast known-host/LAN scan on startup using the last known TV IP if available.
+    const saved = loadLastTarget();
+    if (saved?.host) void window.lancast.discovery.scanNow([saved.host]).catch(() => undefined);
     // Silently check GitHub Releases on startup so updates surface automatically.
     void window.lancast.system.checkForUpdates()
       .then((result) => { if (result.updateAvailable) setUpdateResult(result); })
@@ -427,8 +430,9 @@ export default function App() {
     setScanningLan(true);
     setNotice("");
     try {
-      const count = await window.lancast.discovery.scanNow();
-      if (count === 0) setNotice("No LanCast TVs found on your local subnet. Make sure LanCast TV is open on the same Wi-Fi.");
+      const hints = [manualIp.trim(), lastTarget?.host ?? ""].filter(Boolean);
+      const count = await window.lancast.discovery.scanNow(hints);
+      if (count === 0) setNotice("No LanCast TVs found on your network. Make sure LanCast TV is open on the same Wi-Fi.");
     } catch (error) {
       setNotice(`Network scan failed: ${messageOf(error)}`);
     } finally {

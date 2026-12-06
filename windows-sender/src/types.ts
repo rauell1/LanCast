@@ -106,7 +106,7 @@ export interface LanCastApi {
   };
   discovery: {
     onDevices(callback: (devices: ReceiverDevice[]) => void): () => void;
-    scanNow(): Promise<number>;
+    scanNow(knownHosts?: string[]): Promise<number>;
   };
   adb: {
     listDevices(): Promise<AdbDevice[]>;

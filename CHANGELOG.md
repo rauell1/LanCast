@@ -2,6 +2,12 @@
 
 All notable changes to LanCast are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.2.7]
+
+### Fixed
+- **Cross-subnet / double-NAT auto-discovery:** Automatically probes previously known TV IPs and common upstream router subnets (e.g. `192.168.1.x` when the laptop is on `10.0.0.x`), prioritizes physical Wi-Fi/Ethernet adapters over virtual adapters, and raises the probe timeout to 900 ms so TVs across mesh/double-NAT home networks are discovered automatically without manual IP entry.
+- **Android TV zombie-socket lockup:** Replaces the infinite `soTimeout = 0` on paired sessions with a 12-second read timeout (matching the 3-second ping cadence) so a dropped or stale connection can never wedge the TV's accept loop, and handles LAN discovery probes silently.
+
 ## [1.2.6]
 
 ### Fixed

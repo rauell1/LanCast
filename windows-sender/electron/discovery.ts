@@ -8,9 +8,11 @@ import type { ReceiverDevice } from "../src/types";
 type DeviceListener = (devices: ReceiverDevice[]) => void;
 
 const RECEIVER_PORT = 8989;
-const PROBE_TIMEOUT_MS = 350;
-const PROBE_CONCURRENCY = 40;
+const PROBE_TIMEOUT_MS = 900;
+const PROBE_CONCURRENCY = 64;
 const SCAN_SENDER_ID = "lancast-scan-00000001";
+const COMMON_UPSTREAM_SUBNETS = ["192.168.1", "192.168.0", "10.0.0", "192.168.2", "192.168.100"];
+const VIRTUAL_ADAPTER = /vEthernet|WSL|Hyper-V|Docker|VMware|VirtualBox|Loopback|Tailscale|ZeroTier|WireGuard|NordLynx/i;
 
 export class ReceiverDiscovery {
   private udp: Socket | null = null;
@@ -53,22 +55,61 @@ export class ReceiverDiscovery {
     }, 1_500);
   }
 
-  /** Actively probes the local /24 subnet(s) for LanCast TVs on port 8989. Works offline and across routers that block broadcasts. */
-  async scanLan(): Promise<number> {
+  /** Actively probes known hosts, local /24 subnet(s), and common upstream router subnets (double-NAT/mesh) on port 8989. */
+  async scanLan(knownHosts: string[] = []): Promise<number> {
     if (this.scanning) return this.devices.size;
     this.scanning = true;
     try {
-      const targets = listLocalSubnetCandidates();
-      let index = 0;
-      const worker = async () => {
-        while (index < targets.length) {
-          const ip = targets[index++];
-          const found = await probeReceiver(ip, RECEIVER_PORT);
-          if (found) this.remember(found);
-        }
+      const probeList = async (ips: string[]) => {
+        let index = 0;
+        const worker = async () => {
+          while (index < ips.length) {
+            const ip = ips[index++];
+            const found = await probeReceiver(ip, RECEIVER_PORT);
+            if (found) this.remember(found);
+          }
+        };
+        const workers = Array.from({ length: Math.min(PROBE_CONCURRENCY, ips.length) }, () => worker());
+        await Promise.all(workers);
       };
-      const workers = Array.from({ length: Math.min(PROBE_CONCURRENCY, targets.length) }, () => worker());
-      await Promise.all(workers);
+
+      // 1. Fast-path: probe any previously known TV IPs (and their /24 subnet first).
+      const cleanKnown = [...new Set(knownHosts.map((h) => h.trim().replace(/:\d+$/, "")).filter(isIpv4))];
+      if (cleanKnown.length > 0) await probeList(cleanKnown);
+
+      // 2. Probe the laptop's own local /24 subnet(s).
+      const { subnets: localSubnets, ownIps } = listLocalSubnets();
+      const probedSubnets = new Set<string>();
+      const localTargets: string[] = [];
+      for (const prefix of localSubnets) {
+        probedSubnets.add(prefix);
+        for (let host = 1; host <= 254; host++) {
+          const ip = `${prefix}.${host}`;
+          if (!ownIps.has(ip) && !cleanKnown.includes(ip)) localTargets.push(ip);
+        }
+      }
+      if (localTargets.length > 0) await probeList(localTargets);
+
+      // 3. Double-NAT / mesh fallback: if no TV was found yet, scan common upstream home router subnets (e.g. 192.168.1.x when PC is on 10.0.0.x).
+      if (this.devices.size === 0) {
+        const extraSubnets = new Set<string>();
+        for (const known of cleanKnown) {
+          const prefix = known.split(".").slice(0, 3).join(".");
+          if (!probedSubnets.has(prefix)) extraSubnets.add(prefix);
+        }
+        for (const common of COMMON_UPSTREAM_SUBNETS) {
+          if (!probedSubnets.has(common)) extraSubnets.add(common);
+        }
+        for (const prefix of extraSubnets) {
+          if (this.devices.size > 0) break;
+          const targets: string[] = [];
+          for (let host = 1; host <= 254; host++) {
+            const ip = `${prefix}.${host}`;
+            if (!ownIps.has(ip) && !cleanKnown.includes(ip)) targets.push(ip);
+          }
+          await probeList(targets);
+        }
+      }
       return this.devices.size;
     } finally {
       this.scanning = false;
@@ -130,11 +171,14 @@ export class ReceiverDiscovery {
   }
 }
 
-function listLocalSubnetCandidates(): string[] {
-  const seenSubnets = new Set<string>();
+function listLocalSubnets(): { subnets: string[]; ownIps: Set<string> } {
+  const physicalSubnets: string[] = [];
+  const otherSubnets: string[] = [];
+  const seen = new Set<string>();
   const ownIps = new Set<string>();
   const interfaces = os.networkInterfaces();
-  for (const entries of Object.values(interfaces)) {
+  for (const [name, entries] of Object.entries(interfaces)) {
+    const isVirtual = VIRTUAL_ADAPTER.test(name);
     for (const info of entries ?? []) {
       if (info.family !== "IPv4" || info.internal) continue;
       const parts = info.address.split(".").map(Number);
@@ -144,17 +188,13 @@ function listLocalSubnetCandidates(): string[] {
       if (!isPrivate) continue;
       ownIps.add(info.address);
       const prefix = `${parts[0]}.${parts[1]}.${parts[2]}`;
-      if (seenSubnets.size < 3) seenSubnets.add(prefix);
+      if (seen.has(prefix)) continue;
+      seen.add(prefix);
+      if (isVirtual) otherSubnets.push(prefix);
+      else physicalSubnets.push(prefix);
     }
   }
-  const candidates: string[] = [];
-  for (const prefix of seenSubnets) {
-    for (let host = 1; host <= 254; host++) {
-      const ip = `${prefix}.${host}`;
-      if (!ownIps.has(ip)) candidates.push(ip);
-    }
-  }
-  return candidates;
+  return { subnets: [...physicalSubnets, ...otherSubnets].slice(0, 3), ownIps };
 }
 
 function probeReceiver(ip: string, port: number): Promise<ReceiverDevice | null> {

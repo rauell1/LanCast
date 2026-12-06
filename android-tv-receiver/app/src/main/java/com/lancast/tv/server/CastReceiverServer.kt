@@ -138,6 +138,8 @@ class CastReceiverServer(
                             CastProtocol.LEGACY_VERSION)
                     } catch (_: IOException) { }
                     if (running.get()) onStatus(e.message ?: "Sender uses an older protocol")
+                } catch (e: ReceiverHandshake.ProbeCompleted) {
+                    graceful = true
                 } catch (e: ReceiverHandshake.Rejected) {
                     if (running.get()) onStatus("Pairing refused: ${e.message}")
                 } catch (e: Exception) {
@@ -169,7 +171,8 @@ class CastReceiverServer(
         onStatus("Pairing request from ${remote ?: "local device"}")
         val session = ReceiverHandshake(pinManager, trustStore, receiverId, receiverNameProvider(), codecs, audioCodecs).run(input, output)
         if (session.trusted) onTrustChanged()
-        socket.soTimeout = 0
+        // Both sides ping every 3 seconds; 12 seconds of silence means the peer vanished and the socket must be freed.
+        socket.soTimeout = SESSION_IDLE_TIMEOUT_MS
         onPaired()
         onConnection(true, session.senderName, true)
         onStatus("Connected to ${session.senderName} · encrypted")
@@ -284,6 +287,7 @@ class CastReceiverServer(
     companion object {
         const val PORT = 8989
         private const val PAIRING_TIMEOUT_MS = 12_000
+        private const val SESSION_IDLE_TIMEOUT_MS = 12_000
         private const val PING_RETENTION_NS = 15_000_000_000L
         private const val MAX_CONFIG_PACKET = 16 * 1024
         private const val MAX_VIDEO_PACKET = 4 * 1024 * 1024
