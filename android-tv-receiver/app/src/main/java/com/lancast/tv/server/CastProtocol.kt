@@ -36,6 +36,8 @@ object CastProtocol {
         const val PAKE_REPLY = 13
         const val CONFIRM = 14
         const val CONTROL = 15
+        const val STATS = 16
+        const val VIDEO_FRAGMENT = 17
     }
 
     /** A packet as read from the wire; [header] holds the exact header bytes for authenticated decryption. */

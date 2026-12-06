@@ -10,10 +10,10 @@ interface Props {
 }
 
 const presets: Array<{ id: string; label: string; detail: string; patch: Partial<StreamSettings> }> = [
-  { id: "cinema", label: "High Quality HD", detail: "1080p · 60 FPS · Sharp & smooth", patch: { resolution: 1080, fps: 60, bitrateMbps: 14, lowLatency: true, adaptive: true, codec: "auto", audioCodec: "opus" } },
-  { id: "gaming", label: "Gaming 120Hz", detail: "1080p · 120 FPS · Ultra-low lag", patch: { resolution: 1080, fps: 120, bitrateMbps: 22, lowLatency: true, adaptive: true, codec: "auto", audioCodec: "opus" } },
-  { id: "office", label: "Everyday / Office", detail: "1080p · 30 FPS · Crisp text", patch: { resolution: 1080, fps: 30, bitrateMbps: 8, lowLatency: true, adaptive: true, codec: "auto", audioCodec: "opus" } },
-  { id: "weak", label: "Weak Wi-Fi", detail: "720p · 30 FPS · Most stable", patch: { resolution: 720, fps: 30, bitrateMbps: 5, lowLatency: true, adaptive: true, codec: "auto", audioCodec: "opus" } },
+  { id: "smooth", label: "Smooth (Default)", detail: "1080p · 60 FPS · Adaptive", patch: { resolution: 1080, fps: 60, bitrateMbps: 14, lowLatency: false, adaptive: true, codec: "auto", audioCodec: "opus" } },
+  { id: "lowlat", label: "Low latency", detail: "1080p · 60 FPS · Gaming", patch: { resolution: 1080, fps: 60, bitrateMbps: 16, lowLatency: true, adaptive: true, codec: "auto", audioCodec: "opus" } },
+  { id: "quality", label: "Best quality", detail: "1080p · 60 FPS · 28 Mbps", patch: { resolution: 1080, fps: 60, bitrateMbps: 28, lowLatency: false, adaptive: true, codec: "auto", audioCodec: "opus" } },
+  { id: "text", label: "Sharp text", detail: "1080p · 30 FPS · Desktop", patch: { resolution: 1080, fps: 30, bitrateMbps: 12, lowLatency: false, adaptive: true, codec: "auto", audioCodec: "opus" } },
 ];
 
 const codecs: Array<{ value: CodecPreference; label: string }> = [
@@ -113,8 +113,8 @@ export function StreamSettingsPanel({ settings, onChange, receiverCodecs, receiv
           </div>
           <div className="setting-block bitrate-block">
             <div className="subheading"><span>{settings.adaptive ? "Maximum bitrate" : "Video bitrate"}</span><strong>{settings.bitrateMbps} Mbps</strong></div>
-            <input className="range" type="range" min={2} max={50} step={1} value={settings.bitrateMbps} onChange={(event) => set({ bitrateMbps: Number(event.target.value) })} aria-label="Video bitrate in megabits per second" />
-            <div className="range-labels"><span>2 · low bandwidth</span><span>50 · ultra detail</span></div>
+            <input className="range" type="range" min={2} max={100} step={1} value={settings.bitrateMbps} onChange={(event) => set({ bitrateMbps: Number(event.target.value) })} aria-label="Video bitrate in megabits per second" />
+            <div className="range-labels"><span>2 · low bandwidth</span><span>50 Wi-Fi / 100 USB &amp; Ethernet</span></div>
           </div>
           <div className="setting-block">
             <div className="subheading"><span>Video codec</span><span className="muted">{receiverCodecs.length ? `TV decodes ${codecNames}` : "Auto picks AV1 → H.265 → H.264"}</span></div>

@@ -69,7 +69,7 @@ function loadSavedSettings(): StreamSettings {
     const resolution: CaptureResolution = rawRes === 2160 && !allow4k ? 1080 : rawRes;
     const fps = parsed.fps === 120 ? 120 : parsed.fps === 60 ? 60 : parsed.fps === 30 ? 30 : initialSettings.fps;
     const bitrateMbps = typeof parsed.bitrateMbps === "number" && Number.isFinite(parsed.bitrateMbps)
-      ? Math.min(50, Math.max(2, Math.round(parsed.bitrateMbps)))
+      ? Math.min(100, Math.max(2, Math.round(parsed.bitrateMbps)))
       : initialSettings.bitrateMbps;
     const codec = parsed.codec === "av1" || parsed.codec === "h264" || parsed.codec === "h265" || parsed.codec === "auto" ? parsed.codec : "auto";
     const audioCodec = parsed.audioCodec === "opus" || parsed.audioCodec === "pcm_s16le" || parsed.audioCodec === "auto" ? parsed.audioCodec : "auto";
@@ -143,6 +143,7 @@ export default function App() {
   const swappingRef = useRef(false);
   const userStoppedRef = useRef(false);
   const autoConnectTriedRef = useRef(false);
+  const lastTvUnderrunsRef = useRef(0);
   settingsRef.current = settings;
   selectedSourceRef.current = selectedSourceId;
 
@@ -291,7 +292,7 @@ export default function App() {
     if (action === "keyframe") { capture.requestKeyFrame(); return; }
     const current = settingsRef.current;
     const delta = action === "quality-up" ? REMOTE_BITRATE_STEP_MBPS : -REMOTE_BITRATE_STEP_MBPS;
-    const bitrateMbps = Math.min(50, Math.max(2, current.bitrateMbps + delta));
+    const bitrateMbps = Math.min(100, Math.max(2, current.bitrateMbps + delta));
     if (bitrateMbps === current.bitrateMbps) return;
     setSettings({ ...current, bitrateMbps });
     applyMaxBitrate(bitrateMbps);
@@ -399,7 +400,19 @@ export default function App() {
         return [...prev.slice(-119), nextPoint];
       });
       if (!controller || !current.paired || current.reconnecting || capture.paused) return;
-      const next = controller.report({ ...stats, backPressure: current.backPressure, latencyMs: current.latencyMs }, performance.now());
+      const tvUnderruns = current.tvStats?.audioUnderruns ?? 0;
+      const tvUnderrunDelta = Math.max(0, tvUnderruns - lastTvUnderrunsRef.current);
+      lastTvUnderrunsRef.current = tvUnderruns;
+      const next = controller.report(
+        {
+          ...stats,
+          backPressure: current.backPressure,
+          latencyMs: current.latencyMs,
+          tvP95JitterMs: current.tvStats?.p95JitterMs ?? null,
+          tvUnderrunDelta,
+        },
+        performance.now(),
+      );
       if (next !== null) {
         capture.setBitrate(next);
         setLiveBitrate(next);

@@ -101,11 +101,12 @@ class MainActivity : ComponentActivity() {
         val initialName = PreferencesTrustedSenderStore.receiverName(this)
         val codecs = HardwareVideoDecoder.supportedCodecs()
         val audioCodecs = AudioStreamPlayer.supportedAudioCodecs()
+        audioPlayer = AudioStreamPlayer()
         videoDecoder = HardwareVideoDecoder(
             onError = { message -> runOnUiThread { uiState = uiState.copy(status = "Video decoder: $message") } },
-            onNeedKeyFrame = { if (::receiver.isInitialized) receiver.sendControl("keyframe") }
+            onNeedKeyFrame = { if (::receiver.isInitialized) receiver.sendControl("keyframe") },
+            masterClockOffsetNsProvider = { audioPlayer.masterClockOffsetNs() }
         )
-        audioPlayer = AudioStreamPlayer(videoPtsProvider = { videoDecoder.lastRenderedPtsUs })
         uiState = uiState.copy(
             deviceName = initialName,
             ipAddress = localIpv4(),
@@ -146,6 +147,7 @@ class MainActivity : ComponentActivity() {
             onConfig = { config ->
                 val width = config.optInt("width")
                 val height = config.optInt("height")
+                val fps = config.optInt("fps", 60)
                 val codec = config.optString("videoCodec", "h264")
                 val audioCodec = config.optString("audioCodec", AudioStreamPlayer.CODEC_PCM)
                 val label = when (codec) {
@@ -155,16 +157,17 @@ class MainActivity : ComponentActivity() {
                 }
                 val aLabel = if (audioCodec == AudioStreamPlayer.CODEC_OPUS) "Opus" else "PCM"
                 runOnUiThread {
+                    matchDisplayRefreshRate(fps)
                     uiState = uiState.copy(
                         width = width,
                         height = height,
                         codecLabel = label,
                         audioLabel = aLabel,
                         paused = false,
-                        status = "Receiving ${width}×$height $label · $aLabel"
+                        status = "Receiving ${width}x$height $label @ ${fps}Hz · $aLabel"
                     )
                 }
-                videoDecoder.configure(width, height, codec)
+                videoDecoder.configure(width, height, codec, fps)
                 try {
                     audioPlayer.setSyncOffsetMs(uiState.syncOffsetMs)
                     audioPlayer.start(audioCodec)
@@ -201,6 +204,15 @@ class MainActivity : ComponentActivity() {
                     if (action == "pause") uiState = uiState.copy(paused = true)
                     else if (action == "resume") uiState = uiState.copy(paused = false)
                 }
+            },
+            receiverTelemetryProvider = {
+                org.json.JSONObject()
+                    .put("p95JitterMs", videoDecoder.p95JitterMs())
+                    .put("decodeMs", videoDecoder.avgDecodeMs)
+                    .put("videoQueueDepth", videoDecoder.queueDepth)
+                    .put("audioBufferMs", audioPlayer.bufferedMs)
+                    .put("audioUnderruns", audioPlayer.underrunCount)
+                    .put("droppedFrames", videoDecoder.droppedFrames)
             }
         )
         broadcaster = NsdBroadcaster(this, receiverId, deviceNameProvider = { uiState.deviceName }) { message ->
@@ -301,6 +313,25 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private fun matchDisplayRefreshRate(targetFps: Int) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        try {
+            @Suppress("DEPRECATION")
+            val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display else windowManager.defaultDisplay
+            val modes = activeDisplay?.supportedModes ?: return
+            val current = activeDisplay.mode
+            val desired = if (targetFps <= 30) 60f else targetFps.toFloat()
+            val best = modes
+                .filter { it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight }
+                .minByOrNull { kotlin.math.abs(it.refreshRate - desired) }
+            if (best != null && best.modeId != current.modeId && kotlin.math.abs(best.refreshRate - desired) < 2.5f) {
+                val attrs = window.attributes
+                attrs.preferredDisplayModeId = best.modeId
+                window.attributes = attrs
+            }
+        } catch (_: Exception) { }
     }
 
     private fun enableImmersiveFullscreen() {

@@ -2,6 +2,8 @@ package com.lancast.tv.server
 
 import android.content.Context
 import android.net.wifi.WifiManager
+import android.os.Build
+import android.os.Process
 import android.os.SystemClock
 import com.lancast.tv.security.PacketCipher
 import com.lancast.tv.security.TrustedSenderStore
@@ -36,13 +38,15 @@ class CastReceiverServer(
     private val onAudio: (ByteArray, Long) -> Unit,
     private val onStats: (Double, Double) -> Unit,
     private val onLatency: (Double) -> Unit,
-    private val onRemoteControl: (String) -> Unit = {}
+    private val onRemoteControl: (String) -> Unit = {},
+    private val receiverTelemetryProvider: () -> JSONObject? = { null }
 ) {
     private val running = AtomicBoolean(false)
     @Volatile private var serverSocket: ServerSocket? = null
     @Volatile private var currentClient: Socket? = null
     private var worker: Thread? = null
     private var multicastLock: WifiManager.MulticastLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
 
     /** The live, paired session; used to send CONTROL and DISCONNECT from the UI thread. */
     private class LiveSession(val output: DataOutputStream, val cipher: PacketCipher, val lock: Any, val executor: ScheduledExecutorService)
@@ -104,10 +108,34 @@ class CastReceiverServer(
         serverSocket = null
         try { if (multicastLock?.isHeld == true) multicastLock?.release() } catch (_: RuntimeException) { }
         multicastLock = null
+        releaseWifiLock()
         onConnection(false, null, true)
     }
 
+    @Suppress("DEPRECATION")
+    private fun acquireWifiLock() {
+        try {
+            if (wifiLock?.isHeld == true) return
+            val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return
+            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+            } else {
+                WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            }
+            wifiLock = wifi.createWifiLock(mode, "LanCastStreaming").apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        } catch (_: Exception) { }
+    }
+
+    private fun releaseWifiLock() {
+        try { if (wifiLock?.isHeld == true) wifiLock?.release() } catch (_: RuntimeException) { }
+        wifiLock = null
+    }
+
     private fun acceptLoop() {
+        try { Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY) } catch (_: Exception) { }
         try {
             val listener = ServerSocket()
             listener.reuseAddress = true
@@ -148,6 +176,7 @@ class CastReceiverServer(
                 } finally {
                     live?.executor?.shutdownNow()
                     live = null
+                    releaseWifiLock()
                     try { socket.close() } catch (_: IOException) { }
                     currentClient = null
                     if (paired) onConnection(false, null, graceful)
@@ -173,6 +202,7 @@ class CastReceiverServer(
         if (session.trusted) onTrustChanged()
         // Both sides ping every 3 seconds; 12 seconds of silence means the peer vanished and the socket must be freed.
         socket.soTimeout = SESSION_IDLE_TIMEOUT_MS
+        acquireWifiLock()
         onPaired()
         onConnection(true, session.senderName, true)
         onStatus("Connected to ${session.senderName} · encrypted")
@@ -195,10 +225,25 @@ class CastReceiverServer(
             }
         }, 2, 3, TimeUnit.SECONDS)
 
+        // Periodically report TV decoder & audio health back to the sender for closed-loop adaptive quality.
+        pinger.scheduleAtFixedRate({
+            try {
+                val statsJson = receiverTelemetryProvider() ?: return@scheduleAtFixedRate
+                if (!socket.isClosed) {
+                    writeSecure(liveSession, CastProtocol.Type.STATS, 0, 0, statsJson.toString().toByteArray(Charsets.UTF_8))
+                }
+            } catch (_: Exception) { }
+        }, 1_000, 500, TimeUnit.MILLISECONDS)
+
         var frames = 0
         var bytes = 0L
         var configured = false
         var activeAudioCodec = "pcm_s16le"
+        var fragmentBuffer: java.io.ByteArrayOutputStream? = null
+        var expectedFragmentIndex = 0
+        var expectedFragmentCount = 0
+        var fragmentTimestampUs = 0L
+        var fragmentFlags = 0
         var startedAt = System.nanoTime()
         try {
             while (running.get() && !socket.isClosed) {
@@ -213,7 +258,7 @@ class CastReceiverServer(
                         val fps = config.optInt("fps", 0)
                         val bitrateMbps = config.optDouble("bitrateMbps", Double.NaN)
                         if (width !in 64..4096 || height !in 64..4096 || width % 2 != 0 || height % 2 != 0) throw IOException("Invalid stream dimensions")
-                        if ((fps != 30 && fps != 60 && fps != 120) || !bitrateMbps.isFinite() || bitrateMbps !in 2.0..50.0) throw IOException("Invalid stream quality settings")
+                        if ((fps != 30 && fps != 60 && fps != 120) || !bitrateMbps.isFinite() || bitrateMbps !in 2.0..100.0) throw IOException("Invalid stream quality settings")
                         val codec = config.optString("videoCodec")
                         if (codec !in codecs) throw IOException("Sender codec $codec is not supported by this TV")
                         val audioCodec = config.optString("audioCodec", "pcm_s16le")
@@ -227,9 +272,39 @@ class CastReceiverServer(
                     }
                     CastProtocol.Type.VIDEO -> {
                         if ((packet.flags and CastProtocol.FLAG_KEY_FRAME.inv()) != 0 || !configured || packet.payload.isEmpty() || packet.payload.size > MAX_VIDEO_PACKET) throw IOException("Invalid or unconfigured video frame")
+                        fragmentBuffer = null
                         onVideo(packet.payload, packet.timestampUs, (packet.flags and CastProtocol.FLAG_KEY_FRAME) != 0)
                         frames += 1
                         bytes += packet.payload.size
+                    }
+                    CastProtocol.Type.VIDEO_FRAGMENT -> {
+                        if ((packet.flags and CastProtocol.FLAG_KEY_FRAME.inv()) != 0 || !configured || packet.payload.size <= 4) throw IOException("Invalid video fragment")
+                        val fragIdx = ((packet.payload[0].toInt() and 0xff) shl 8) or (packet.payload[1].toInt() and 0xff)
+                        val fragCount = ((packet.payload[2].toInt() and 0xff) shl 8) or (packet.payload[3].toInt() and 0xff)
+                        if (fragCount <= 0 || fragCount > 256 || fragIdx >= fragCount) throw IOException("Invalid video fragment header")
+                        if (fragIdx == 0) {
+                            fragmentBuffer = java.io.ByteArrayOutputStream(packet.payload.size * fragCount)
+                            expectedFragmentIndex = 0
+                            expectedFragmentCount = fragCount
+                            fragmentTimestampUs = packet.timestampUs
+                            fragmentFlags = packet.flags
+                        }
+                        val acc = fragmentBuffer
+                        if (acc != null && fragIdx == expectedFragmentIndex && fragCount == expectedFragmentCount && packet.timestampUs == fragmentTimestampUs) {
+                            val sliceLen = packet.payload.size - 4
+                            if (acc.size() + sliceLen > MAX_VIDEO_PACKET) throw IOException("Reassembled video frame exceeds limit")
+                            acc.write(packet.payload, 4, sliceLen)
+                            expectedFragmentIndex += 1
+                            bytes += sliceLen
+                            if (expectedFragmentIndex == expectedFragmentCount) {
+                                val fullFrame = acc.toByteArray()
+                                fragmentBuffer = null
+                                onVideo(fullFrame, fragmentTimestampUs, (fragmentFlags and CastProtocol.FLAG_KEY_FRAME) != 0)
+                                frames += 1
+                            }
+                        } else {
+                            fragmentBuffer = null
+                        }
                     }
                     CastProtocol.Type.AUDIO -> {
                         val misalignedPcm = activeAudioCodec == "pcm_s16le" && packet.payload.size % PCM_BYTES_PER_SAMPLE_FRAME != 0

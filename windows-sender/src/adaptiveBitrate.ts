@@ -7,6 +7,10 @@ export interface NetworkSample {
   droppedFrames: number;
   /** Latest round-trip / 2 estimate in milliseconds, if known. */
   latencyMs: number | null;
+  /** Optional TV-reported 95th percentile frame interval jitter in ms. */
+  tvP95JitterMs?: number | null;
+  /** Optional TV-reported audio underrun delta since previous sample. */
+  tvUnderrunDelta?: number;
 }
 
 export const MIN_ADAPTIVE_MBPS = 1.5;
@@ -50,7 +54,8 @@ export class AdaptiveBitrateController {
     const total = sample.sentFrames + sample.droppedFrames;
     const dropRatio = total > 0 ? sample.droppedFrames / total : 0;
     const latencySpike = sample.latencyMs !== null && baseline !== null && sample.latencyMs > 40 && sample.latencyMs > baseline * 2 + 20;
-    if (sample.backPressure || dropRatio > 0.05 || latencySpike) {
+    const tvCongested = (sample.tvUnderrunDelta ?? 0) > 0 || (sample.tvP95JitterMs != null && sample.tvP95JitterMs > 12);
+    if (sample.backPressure || dropRatio > 0.05 || latencySpike || tvCongested) {
       this.goodStreak = 0;
       if (nowMs - this.lastDecreaseAt < DECREASE_COOLDOWN_MS) return null;
       this.lastDecreaseAt = nowMs;

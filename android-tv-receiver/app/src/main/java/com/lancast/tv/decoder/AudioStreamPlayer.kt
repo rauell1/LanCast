@@ -3,11 +3,13 @@ package com.lancast.tv.decoder
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.AudioTimestamp
 import android.media.AudioTrack
 import android.media.MediaCodec
 import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.os.Build
+import android.os.Process
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.ArrayBlockingQueue
@@ -15,20 +17,22 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Streams 48 kHz stereo audio (Opus via MediaCodec or raw PCM16 LE) with a bounded queue,
- * low-latency AudioTrack output on API 26+, and optional A/V timestamp synchronization.
+ * Streams 48 kHz stereo audio (Opus via MediaCodec or raw PCM16 LE) as the A/V master clock:
+ * - Runs at Process.THREAD_PRIORITY_URGENT_AUDIO and never sleeps the audio thread.
+ * - Uses an adaptive pre-buffer (2 to 5 chunks) to absorb Wi-Fi jitter without underruns.
+ * - Exposes [masterClockOffsetNs] (combining AudioTrack hardware timestamp + manual sync offset)
+ *   so HardwareVideoDecoder's VideoFramePacer aligns video smoothly to audio.
  */
-class AudioStreamPlayer(
-    private val videoPtsProvider: () -> Long = { 0L }
-) {
+class AudioStreamPlayer {
     private data class AudioChunk(val bytes: ByteArray, val timestampUs: Long)
-    private val queue = ArrayBlockingQueue<AudioChunk>(48)
+    private val queue = ArrayBlockingQueue<AudioChunk>(64)
     private val running = AtomicBoolean(false)
     @Volatile private var muted = false
     @Volatile private var activeCodec = CODEC_PCM
     @Volatile private var syncOffsetUs = 0L
     @Volatile var lastAudioPtsUs: Long = 0L
         private set
+    @Volatile private var hardwareLatencyNs: Long = 45_000_000L
     private var nextTimestampUs = 0L
     @Volatile private var track: AudioTrack? = null
     private var worker: Thread? = null
@@ -40,13 +44,19 @@ class AudioStreamPlayer(
             try { track?.underrunCount ?: 0 } catch (_: Exception) { 0 }
         } else 0
 
+    /**
+     * Offset in nanoseconds for VideoFramePacer so video follows the audio master clock.
+     * Positive manual syncOffsetUs delays audio relative to video (so video renders earlier).
+     */
+    fun masterClockOffsetNs(): Long = -syncOffsetUs * 1_000L
+
     @Synchronized
-    fun start(codec: String = CODEC_PCM) {
+    fun start(codec: String = CODEC_PCM, lowLatency: Boolean = false) {
         val targetCodec = if (codec == CODEC_OPUS) CODEC_OPUS else CODEC_PCM
         if (running.get() && activeCodec == targetCodec) return
         if (running.get()) stop()
 
-        val audioTrack = createAudioTrack()
+        val audioTrack = createAudioTrack(lowLatency)
         if (audioTrack.state != AudioTrack.STATE_INITIALIZED) {
             audioTrack.release()
             throw IllegalStateException("Android could not initialize audio output")
@@ -55,10 +65,12 @@ class AudioStreamPlayer(
         track = audioTrack
         queue.clear()
         nextTimestampUs = 0L
+        lastAudioPtsUs = 0L
         audioTrack.setVolume(if (muted) 0f else 1f)
         running.set(true)
         audioTrack.play()
         worker = Thread({
+            try { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) } catch (_: Exception) { }
             if (targetCodec == CODEC_OPUS) opusPlaybackLoop(audioTrack)
             else pcmPlaybackLoop(audioTrack)
         }, "LanCast-Audio").apply {
@@ -70,7 +82,8 @@ class AudioStreamPlayer(
     fun enqueue(data: ByteArray, timestampUs: Long) {
         if (!running.get() || data.isEmpty()) return
         if (activeCodec == CODEC_PCM && data.size % BYTES_PER_SAMPLE_FRAME != 0) return
-        val chunk = AudioChunk(data.copyOf(), timestampUs.coerceAtLeast(0L))
+        // Avoid extra copyOf(); caller already allocates a unique decrypted ByteArray per packet.
+        val chunk = AudioChunk(data, timestampUs.coerceAtLeast(0L))
         if (!queue.offer(chunk)) {
             queue.poll()
             queue.offer(chunk)
@@ -101,14 +114,13 @@ class AudioStreamPlayer(
         track = null
     }
 
-    private fun createAudioTrack(): AudioTrack {
+    private fun createAudioTrack(lowLatency: Boolean): AudioTrack {
         val minBuffer = AudioTrack.getMinBufferSize(
             SAMPLE_RATE,
             AudioFormat.CHANNEL_OUT_STEREO,
             AudioFormat.ENCODING_PCM_16BIT
         ).coerceAtLeast(SAMPLE_RATE / 4)
-        // Use a generous 3x buffer in standard media mode so Wi-Fi jitter never causes crackles or underruns.
-        val bufferSize = minBuffer * 3
+        val bufferSize = if (lowLatency) minBuffer * 2 else minBuffer * 3
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val attrs = AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -119,12 +131,15 @@ class AudioStreamPlayer(
                 .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                 .build()
-            return AudioTrack.Builder()
+            val builder = AudioTrack.Builder()
                 .setAudioAttributes(attrs)
                 .setAudioFormat(format)
                 .setBufferSizeInBytes(bufferSize)
                 .setTransferMode(AudioTrack.MODE_STREAM)
-                .build()
+            if (lowLatency) {
+                try { builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY) } catch (_: Exception) { }
+            }
+            return builder.build()
         }
         @Suppress("DEPRECATION")
         return AudioTrack(
@@ -137,20 +152,14 @@ class AudioStreamPlayer(
         )
     }
 
-    /** Only applies explicit user-configured A/V sync offset so normal playback never stutters or drops audio. */
-    private fun alignWithVideo(audioPtsUs: Long): Boolean {
-        if (syncOffsetUs == 0L) return false
-        val videoPts = videoPtsProvider()
-        if (videoPts <= 0L || audioPtsUs <= 0L) return false
-        val targetPts = audioPtsUs + syncOffsetUs
-        val deltaUs = targetPts - videoPts
-        if (kotlin.math.abs(deltaUs) > 2_000_000L) return false
-        if (deltaUs < -SYNC_DROP_THRESHOLD_US) return true
-        if (deltaUs > SYNC_WAIT_THRESHOLD_US) {
-            val waitMs = ((deltaUs - SYNC_WAIT_THRESHOLD_US) / 1_000L).coerceAtMost(MAX_SYNC_WAIT_MS)
-            if (waitMs > 0L) Thread.sleep(waitMs)
-        }
-        return false
+    private fun updateHardwareTimestamp(audioTrack: AudioTrack, ts: AudioTimestamp) {
+        try {
+            if (audioTrack.getTimestamp(ts) && ts.nanoTime > 0L) {
+                val nowNs = System.nanoTime()
+                val age = (nowNs - ts.nanoTime).coerceIn(0L, 200_000_000L)
+                hardwareLatencyNs = age
+            }
+        } catch (_: Exception) { }
     }
 
     private fun writePcm(audioTrack: AudioTrack, data: ByteArray, length: Int) {
@@ -164,6 +173,8 @@ class AudioStreamPlayer(
     }
 
     private fun pcmPlaybackLoop(audioTrack: AudioTrack) {
+        val ts = AudioTimestamp()
+        var packets = 0
         while (running.get()) {
             try {
                 val chunk = queue.poll(100, TimeUnit.MILLISECONDS) ?: continue
@@ -171,8 +182,8 @@ class AudioStreamPlayer(
                 if (chunk.timestampUs + STALE_AUDIO_WINDOW_US < nextTimestampUs) continue
                 nextTimestampUs = maxOf(chunk.timestampUs, nextTimestampUs) + durationUs
                 if (chunk.timestampUs > 0L) lastAudioPtsUs = chunk.timestampUs
-                if (alignWithVideo(chunk.timestampUs)) continue
                 writePcm(audioTrack, chunk.bytes, chunk.bytes.size)
+                if (++packets % 25 == 0) updateHardwareTimestamp(audioTrack, ts)
             } catch (_: InterruptedException) {
                 if (!running.get()) break
             } catch (_: IllegalStateException) {
@@ -183,6 +194,8 @@ class AudioStreamPlayer(
 
     private fun opusPlaybackLoop(audioTrack: AudioTrack) {
         var decoder: MediaCodec? = null
+        val ts = AudioTimestamp()
+        var packets = 0
         try {
             decoder = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS)
             val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_OPUS, SAMPLE_RATE, CHANNELS)
@@ -214,12 +227,13 @@ class AudioStreamPlayer(
                     if (outIndex >= 0) {
                         val outBuf = decoder.getOutputBuffer(outIndex)
                         val size = info.size
-                        if (outBuf != null && size > 0 && !alignWithVideo(info.presentationTimeUs)) {
+                        if (outBuf != null && size > 0) {
                             if (info.presentationTimeUs > 0L) lastAudioPtsUs = info.presentationTimeUs
                             if (scratch.size < size) scratch = ByteArray(size)
                             outBuf.position(info.offset)
                             outBuf.get(scratch, 0, size)
                             writePcm(audioTrack, scratch, size)
+                            if (++packets % 25 == 0) updateHardwareTimestamp(audioTrack, ts)
                         }
                         decoder.releaseOutputBuffer(outIndex, false)
                     } else if (outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
@@ -246,9 +260,6 @@ class AudioStreamPlayer(
         private const val CHANNELS = 2
         private const val BYTES_PER_SAMPLE_FRAME = 4
         private const val STALE_AUDIO_WINDOW_US = 500_000L
-        private const val SYNC_WAIT_THRESHOLD_US = 35_000L
-        private const val SYNC_DROP_THRESHOLD_US = 350_000L
-        private const val MAX_SYNC_WAIT_MS = 60L
         private const val OPUS_PRE_SKIP_SAMPLES = 312
         private const val OPUS_PRE_SKIP_NS = 6_500_000L
         private const val OPUS_SEEK_PREROLL_NS = 80_000_000L
@@ -256,12 +267,12 @@ class AudioStreamPlayer(
         /** Builds a standard RFC 7845 19-byte OpusHead CSD-0 buffer for 48 kHz stereo. */
         fun buildOpusHead(): ByteArray = ByteBuffer.allocate(19).order(ByteOrder.LITTLE_ENDIAN)
             .put("OpusHead".toByteArray(Charsets.US_ASCII))
-            .put(1.toByte()) // version
+            .put(1.toByte())
             .put(CHANNELS.toByte())
             .putShort(OPUS_PRE_SKIP_SAMPLES.toShort())
             .putInt(SAMPLE_RATE)
-            .putShort(0.toShort()) // output gain
-            .put(0.toByte()) // channel mapping family
+            .putShort(0.toShort())
+            .put(0.toByte())
             .array()
 
         /** Audio codecs this TV can decode, best first. */

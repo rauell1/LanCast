@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, powerMonitor, safeStorage, session as electronSession, shell, Tray } from "electron";
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, MessageChannelMain, nativeImage, powerMonitor, safeStorage, session as electronSession, shell, Tray } from "electron";
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { CastSession } from "./castSession";
@@ -82,10 +82,23 @@ function createWindow(): void {
       nodeIntegration: false,
       sandbox: true,
       webSecurity: true,
+      // Prevent Chromium from throttling capture/encode/timers when minimized to the system tray.
+      backgroundThrottling: false,
     },
   });
   mainWindow.setMenuBarVisibility(false);
   mainWindow.once("ready-to-show", () => mainWindow?.show());
+  mainWindow.webContents.on("did-finish-load", () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    const { port1, port2 } = new MessageChannelMain();
+    port1.on("message", (event) => {
+      const msg = event.data as { type?: number; flags?: number; timestampUs?: number; buffer?: ArrayBuffer } | null;
+      if (!msg || typeof msg.type !== "number" || typeof msg.flags !== "number" || typeof msg.timestampUs !== "number" || !(msg.buffer instanceof ArrayBuffer)) return;
+      session?.send(msg.type, msg.flags, msg.timestampUs, new Uint8Array(msg.buffer));
+    });
+    port1.start();
+    mainWindow.webContents.postMessage("cast:mediaPort", null, [port2]);
+  });
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   mainWindow.on("minimize", () => {
     // Only hide to tray when actively casting; otherwise minimize normally to the taskbar.

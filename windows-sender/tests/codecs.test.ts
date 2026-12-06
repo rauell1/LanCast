@@ -3,11 +3,11 @@ import { audioCodecCandidates, audioCodecLabel, codecCandidates, codecLabel, cod
 
 describe("codec selection", () => {
   it("builds WebCodecs strings within the right level", () => {
-    expect(codecString("h264", 720, 30)).toBe("avc1.42001F");
-    expect(codecString("h264", 1080, 60)).toBe("avc1.42002A");
-    expect(codecString("h264", 1080, 120)).toBe("avc1.420033");
-    expect(codecString("h264", 1440, 30)).toBe("avc1.420032");
-    expect(codecString("h264", 2160, 60)).toBe("avc1.420034");
+    expect(codecString("h264", 720, 30)).toBe("avc1.64001F");
+    expect(codecString("h264", 1080, 60)).toBe("avc1.64002A");
+    expect(codecString("h264", 1080, 120)).toBe("avc1.640033");
+    expect(codecString("h264", 1440, 30)).toBe("avc1.640032");
+    expect(codecString("h264", 2160, 60)).toBe("avc1.640034");
     expect(codecString("h265", 720, 30)).toBe("hvc1.1.6.L93.B0");
     expect(codecString("h265", 1080, 60)).toBe("hvc1.1.6.L123.B0");
     expect(codecString("h265", 1080, 120)).toBe("hvc1.1.6.L150.B0");

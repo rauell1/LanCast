@@ -35,6 +35,15 @@ export interface StreamSettings {
   autoStart: boolean;
 }
 
+export interface ReceiverStats {
+  p95JitterMs: number;
+  decodeMs: number;
+  videoQueueDepth: number;
+  audioBufferMs: number;
+  audioUnderruns: number;
+  droppedFrames: number;
+}
+
 export interface CastStatus {
   connected: boolean;
   paired: boolean;
@@ -43,6 +52,8 @@ export interface CastStatus {
   backPressure: boolean;
   /** Current bytes queued in the main-process TCP socket buffer. */
   socketBufferedBytes: number;
+  /** Latest telemetry reported by the TV receiver (when supported). */
+  tvStats?: ReceiverStats | null;
   /** True while the sender is trying to restore a dropped session. */
   reconnecting: boolean;
   /** Increments on every successful pairing, so the renderer can resend CONFIG after a reconnect. */

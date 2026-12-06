@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LanCast - Free Local Screen &amp; Audio Casting for Windows and Android TV</title>
+  <meta name="description" content="Download LanCast for Android TV and Windows PC. Encrypted, offline-ready local network screen and Hi-Fi audio casting with zero cloud relay." />
+  <style>
+    :root {
+      --bg: #0a0b10;
+      --panel: #11131c;
+      --panel-2: #161926;
+      --border: #252838;
+      --text: #f2f3f8;
+      --muted: #989cb0;
+      --accent: #7885ff;
+      --accent-strong: #5d6ae8;
+      --green: #68dca6;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      color: var(--text);
+      background: radial-gradient(ellipse at 50% -15%, rgba(105, 119, 255, 0.18), transparent 52%), var(--bg);
+      line-height: 1.55;
+    }
+    a { color: inherit; text-decoration: none; }
+    .container { max-width: 1060px; margin: 0 auto; padding: 0 24px 64px; }
+    header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 24px 0; border-bottom: 1px solid rgba(255,255,255,0.07);
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .logo {
+      width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center;
+      background: #1a1e37; border: 1px solid #353b70;
+    }
+    .brand-name { font-size: 20px; font-weight: 800; letter-spacing: -0.4px; }
+    .brand-tag { font-size: 10px; font-weight: 700; letter-spacing: 1.4px; color: var(--muted); text-transform: uppercase; }
+    .nav-links { display: flex; gap: 12px; align-items: center; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px;
+      border-radius: 999px; font-size: 12px; font-weight: 600;
+      background: rgba(104,220,166,0.1); border: 1px solid rgba(104,220,166,0.25); color: #9df0c7;
+    }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px var(--green); }
+    .hero { text-align: center; padding: 56px 0 40px; }
+    .hero h1 { font-size: clamp(32px, 5vw, 52px); line-height: 1.12; margin: 16px 0 14px; letter-spacing: -1.4px; }
+    .hero h1 span { color: #96a0ff; }
+    .hero p { max-width: 640px; margin: 0 auto; color: var(--muted); font-size: 16px; }
+    .download-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 20px; margin-top: 32px;
+    }
+    .card {
+      background: linear-gradient(155deg, rgba(22,25,38,0.98), rgba(14,16,24,0.98));
+      border: 1px solid var(--border); border-radius: 18px; padding: 26px;
+      display: flex; flex-direction: column; gap: 14px;
+    }
+    .card-eyebrow { font-size: 11px; font-weight: 800; letter-spacing: 1.5px; color: #9098d8; text-transform: uppercase; }
+    .card h2 { margin: 0; font-size: 24px; letter-spacing: -0.4px; }
+    .card p { margin: 0; color: var(--muted); font-size: 14px; }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      min-height: 46px; padding: 0 18px; border-radius: 11px; font-weight: 700; font-size: 14px;
+      transition: transform 0.15s ease, filter 0.15s ease, background 0.15s ease;
+    }
+    .btn-primary {
+      background: linear-gradient(135deg, var(--accent), var(--accent-strong)); color: #fff;
+      box-shadow: 0 10px 24px rgba(93,106,232,0.25);
+    }
+    .btn-primary:hover { filter: brightness(1.08); transform: translateY(-1px); }
+    .btn-secondary { background: var(--panel-2); border: 1px solid #303449; color: #dfe2f0; }
+    .btn-secondary:hover { background: #202438; }
+    .sub-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
+    .sub-links a {
+      font-size: 12px; font-weight: 600; color: #b7bfff; padding: 6px 10px;
+      border-radius: 8px; background: rgba(120,133,255,0.08); border: 1px solid rgba(120,133,255,0.2);
+    }
+    .sub-links a:hover { background: rgba(120,133,255,0.16); }
+    .meta-note { font-size: 12px; color: #83889e; }
+    .section { margin-top: 48px; }
+    .section h3 { font-size: 20px; margin: 0 0 16px; }
+    .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+    .step {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 18px;
+    }
+    .step-num {
+      width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
+      background: rgba(120,133,255,0.16); color: #aeb6ff; font-weight: 800; font-size: 13px; margin-bottom: 10px;
+    }
+    .step strong { display: block; margin-bottom: 6px; font-size: 15px; }
+    .step span { font-size: 13px; color: var(--muted); }
+    .features { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+    .feat {
+      background: rgba(255,255,255,0.025); border: 1px solid rgba(255,255,255,0.07);
+      border-radius: 12px; padding: 16px; font-size: 13px; color: var(--muted);
+    }
+    .feat strong { display: block; color: var(--text); margin-bottom: 4px; font-size: 14px; }
+    footer {
+      margin-top: 56px; padding-top: 22px; border-top: 1px solid rgba(255,255,255,0.07);
+      display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px;
+      font-size: 12px; color: #7c8094;
+    }
+    footer a { color: #a7b0ff; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <div class="logo" aria-hidden="true">
+          <svg width="26" height="26" viewBox="0 0 36 36">
+            <rect x="2" y="2" width="32" height="32" rx="10" fill="#6d7cff" />
+            <path d="M14 10v16l13-8z" fill="#ffffff" />
+          </svg>
+        </div>
+        <div>
+          <div class="brand-name">LanCast</div>
+          <div class="brand-tag">Local Screen &amp; Audio Casting</div>
+        </div>
+      </div>
+      <div class="nav-links">
+        <span class="pill" id="version-pill"><span class="dot"></span> Loading latest release...</span>
+        <a class="btn btn-secondary" style="min-height:36px;padding:0 12px;font-size:12px;" href="https://github.com/rauell1/LanCast">GitHub</a>
+      </div>
+    </header>
+
+    <section class="hero">
+      <h1>Cast directly to your TV.<br /><span>No cloud in between.</span></h1>
+      <p>
+        Open source, end-to-end encrypted screen and Hi-Fi audio casting from your Windows PC to Android TV over Wi-Fi, Ethernet, or USB. Works completely offline with no account or subscription.
+      </p>
+    </section>
+
+    <section class="download-grid" aria-label="Downloads">
+      <article class="card">
+        <span class="card-eyebrow">01 · Television App</span>
+        <h2>LanCast for Android TV</h2>
+        <p>Native Kotlin &amp; MediaCodec receiver for Android TV and Google TV (Android 5.1 through Android 15). No Google Play Services required.</p>
+        <a id="tv-universal" class="btn btn-primary" href="https://github.com/rauell1/LanCast/releases/latest">
+          Download TV APK (Universal)
+        </a>
+        <div class="sub-links">
+          <a id="tv-arm64" href="https://github.com/rauell1/LanCast/releases/latest">64-bit (arm64-v8a)</a>
+          <a id="tv-armv7" href="https://github.com/rauell1/LanCast/releases/latest">32-bit (armeabi-v7a)</a>
+        </div>
+        <div class="meta-note">Install once via USB or Downloader. All future updates install directly over Wi-Fi inside the TV app.</div>
+      </article>
+
+      <article class="card">
+        <span class="card-eyebrow">02 · Desktop Sender</span>
+        <h2>LanCast for Windows PC</h2>
+        <p>Hardware-accelerated AV1, H.265, and H.264 screen &amp; app-window casting with 256 kbps Opus TV-only audio and live preview thumbnails.</p>
+        <a id="win-setup" class="btn btn-primary" href="https://github.com/rauell1/LanCast/releases/latest">
+          Download Windows Installer (.exe)
+        </a>
+        <div class="sub-links">
+          <a id="win-portable" href="https://github.com/rauell1/LanCast/releases/latest">Portable EXE (no install)</a>
+          <a id="checksums" href="https://github.com/rauell1/LanCast/releases/latest">SHA256SUMS.txt</a>
+        </div>
+        <div class="meta-note">Recommended: use the Windows Installer so future updates download and install automatically inside LanCast.</div>
+      </article>
+    </section>
+
+    <section class="section">
+      <h3>Quick start in 3 steps</h3>
+      <div class="steps">
+        <div class="step">
+          <div class="step-num">1</div>
+          <strong>Open LanCast on your TV</strong>
+          <span>Install the Universal APK on your Android TV and open it. It displays your TV name, LAN IP, and 4-digit pairing PIN.</span>
+        </div>
+        <div class="step">
+          <div class="step-num">2</div>
+          <strong>Connect from your Windows PC</strong>
+          <span>Open LanCast on your laptop on the same Wi-Fi. It finds your TV automatically, pairs once with the PIN, and remembers it.</span>
+        </div>
+        <div class="step">
+          <div class="step-num">3</div>
+          <strong>Pick a screen or app &amp; cast</strong>
+          <span>Choose a display or single application window from the live preview grid and stream video and audio straight to your TV.</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <h3>Built for smooth local streaming</h3>
+      <div class="features">
+        <div class="feat"><strong>End-to-end encrypted</strong>SPAKE2 PIN pairing and AES-256-GCM encryption on every packet. Zero cloud relays or telemetry.</div>
+        <div class="feat"><strong>Hardware AV1, H.265 &amp; H.264</strong>Smooth 1080p60 default with optional 120 FPS and 4K support, plus adaptive quality.</div>
+        <div class="feat"><strong>Hi-Fi TV-only audio</strong>256 kbps full-band Opus stereo audio that automatically mutes your laptop speakers while casting.</div>
+        <div class="feat"><strong>In-app Wi-Fi updates</strong>Both the TV app and Windows app check GitHub Releases automatically and update in place.</div>
+      </div>
+    </section>
+
+    <footer>
+      <span>LanCast · Free and open source under the MIT License</span>
+      <span>
+        <a id="release-link" href="https://github.com/rauell1/LanCast/releases">View all releases</a>
+        &nbsp;·&nbsp;
+        <a href="https://github.com/rauell1/LanCast/blob/main/PROTOCOL.md">Protocol v2/v3 spec</a>
+      </span>
+    </footer>
+  </div>
+
+  <script>
+    (async function loadLatestRelease() {
+      const pill = document.getElementById("version-pill");
+      try {
+        const res = await fetch("https://api.github.com/repos/rauell1/LanCast/releases/latest", {
+          headers: { Accept: "application/vnd.github+json" }
+        });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const release = await res.json();
+        const tag = release.tag_name || "latest";
+        const assets = Array.isArray(release.assets) ? release.assets : [];
+        const find = (re) => assets.find((a) => typeof a.name === "string" && re.test(a.name));
+        const bind = (id, asset, label) => {
+          const el = document.getElementById(id);
+          if (!el || !asset || !asset.browser_download_url) return;
+          el.href = asset.browser_download_url;
+          if (label) el.textContent = label;
+        };
+        const tvUni = find(/^LanCast-TV-universal\.apk$/i);
+        const tv64 = find(/^LanCast-TV-arm64-v8a\.apk$/i);
+        const tv32 = find(/^LanCast-TV-armeabi-v7a\.apk$/i);
+        const winSetup = find(/^LanCast-Windows-Setup-.*\.exe$/i);
+        const winPort = find(/^LanCast-Windows-Portable-.*\.exe$/i);
+        const sums = find(/^SHA256SUMS\.txt$/i);
+
+        const mb = (a) => a && a.size ? " (" + (a.size / (1024 * 1024)).toFixed(1) + " MB)" : "";
+        bind("tv-universal", tvUni, "Download TV APK " + tag + mb(tvUni));
+        bind("tv-arm64", tv64, "64-bit arm64-v8a" + mb(tv64));
+        bind("tv-armv7", tv32, "32-bit armeabi-v7a" + mb(tv32));
+        bind("win-setup", winSetup, "Download Windows Installer " + tag + mb(winSetup));
+        bind("win-portable", winPort, "Portable EXE" + mb(winPort));
+        bind("checksums", sums, "SHA256SUMS.txt");
+
+        if (release.html_url) document.getElementById("release-link").href = release.html_url;
+        pill.innerHTML = '<span class="dot"></span> Latest release: ' + tag;
+      } catch (_err) {
+        pill.innerHTML = '<span class="dot"></span> Latest release on GitHub';
+      }
+    })();
+  </script>
+</body>
+</html>

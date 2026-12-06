@@ -1,6 +1,7 @@
 import { FLAG_KEY_FRAME, MESSAGE } from "../shared/protocol";
-import { audioCodecCandidates, codecCandidates, codecString } from "./codecs";
+import { audioCodecCandidates, codecCandidates, codecString, codecStrings } from "./codecs";
 import { calculateEncoderDimensions } from "./encoderDimensions";
+import { FramePacer } from "./framePacer";
 import { createTestPatternStream, type TestPatternHandle } from "./testPattern";
 import { TEST_PATTERN_SOURCE_ID, type AudioCodecName, type StreamSettings, type VideoCodecName } from "./types";
 
@@ -17,6 +18,7 @@ interface EncoderConfigLike {
   bitrate: number;
   framerate: number;
   latencyMode: "realtime" | "quality";
+  bitrateMode?: "constant" | "variable";
   hardwareAcceleration: "prefer-hardware" | "prefer-software";
   avc?: { format: "annexb" };
   hevc?: { format: "annexb" };
@@ -322,37 +324,39 @@ export async function startCapture(
   let selectedConfig: EncoderConfigLike | null = null;
   let selectedCodec: VideoCodecName = "h264";
   search: for (const codec of codecCandidates(settings.codec, receiverCodecs)) {
-    const baseConfig: Omit<EncoderConfigLike, "hardwareAcceleration"> = {
-      codec: codecString(codec, settings.resolution, settings.fps),
-      width: frameWidth,
-      height: frameHeight,
-      bitrate: Math.round(settings.bitrateMbps * 1_000_000),
-      framerate: settings.fps,
-      latencyMode: settings.lowLatency ? "realtime" : "quality",
-      ...(codec === "h265" ? { hevc: { format: "annexb" as const } } : codec === "h264" ? { avc: { format: "annexb" as const } } : {}),
-    };
-    // AV1 and HEVC are only used with hardware encoders; H.264 may fall back to software.
     const accelerations = codec === "h264" ? (["prefer-hardware", "prefer-software"] as const) : (["prefer-hardware"] as const);
-    for (const hardwareAcceleration of accelerations) {
-      const candidate = { ...baseConfig, hardwareAcceleration };
-      const cacheKey = `${candidate.codec}|${candidate.width}x${candidate.height}|${candidate.framerate}|${candidate.latencyMode}|${hardwareAcceleration}`;
-      const cached = encoderSupportCache.get(cacheKey);
-      if (cached === true) {
-        selectedConfig = candidate;
-        selectedCodec = codec;
-        break search;
-      }
-      if (cached === false) continue;
-      try {
-        const supported = (await Encoder.isConfigSupported(candidate)).supported;
-        encoderSupportCache.set(cacheKey, supported);
-        if (supported) {
+    for (const codecStr of codecStrings(codec, settings.resolution, settings.fps)) {
+      const baseConfig: Omit<EncoderConfigLike, "hardwareAcceleration"> = {
+        codec: codecStr,
+        width: frameWidth,
+        height: frameHeight,
+        bitrate: Math.round(settings.bitrateMbps * 1_000_000),
+        framerate: settings.fps,
+        latencyMode: settings.lowLatency ? "realtime" : "quality",
+        bitrateMode: settings.lowLatency ? "constant" : "variable",
+        ...(codec === "h265" ? { hevc: { format: "annexb" as const } } : codec === "h264" ? { avc: { format: "annexb" as const } } : {}),
+      };
+      for (const hardwareAcceleration of accelerations) {
+        const candidate = { ...baseConfig, hardwareAcceleration };
+        const cacheKey = `${candidate.codec}|${candidate.width}x${candidate.height}|${candidate.framerate}|${candidate.latencyMode}|${candidate.bitrateMode}|${hardwareAcceleration}`;
+        const cached = encoderSupportCache.get(cacheKey);
+        if (cached === true) {
           selectedConfig = candidate;
           selectedCodec = codec;
           break search;
         }
-      } catch {
-        encoderSupportCache.set(cacheKey, false);
+        if (cached === false) continue;
+        try {
+          const supported = (await Encoder.isConfigSupported(candidate)).supported;
+          encoderSupportCache.set(cacheKey, supported);
+          if (supported) {
+            selectedConfig = candidate;
+            selectedCodec = codec;
+            break search;
+          }
+        } catch {
+          encoderSupportCache.set(cacheKey, false);
+        }
       }
     }
   }
@@ -518,9 +522,12 @@ export async function startCapture(
     encodeStartMs.set(timestampUs, performance.now());
   };
 
-  const encodeOneFrame = (rawFrame: FrameLike, width: number, height: number) => {
-    const now = performance.now();
-    if (paused || now - lastVideoTime < frameIntervalMs * 0.85) {
+  const framePacer = new FramePacer(settings.fps);
+  const encodeOneFrame = (rawFrame: FrameLike & { timestamp?: number }, width: number, height: number) => {
+    const captureTsUs = typeof rawFrame.timestamp === "number" && Number.isFinite(rawFrame.timestamp) && rawFrame.timestamp >= 0
+      ? Math.round(rawFrame.timestamp)
+      : Math.round(performance.now() * 1_000);
+    if (paused || !framePacer.shouldAccept(captureTsUs)) {
       rawFrame.close();
       return;
     }
@@ -530,15 +537,14 @@ export async function startCapture(
       rawFrame.close();
       return;
     }
-    lastVideoTime = now;
     captureFrames++;
-    const timestampUs = Math.round(now * 1_000);
-    const keyFrame = forceKeyFrame || frameCount === 0 || frameCount % Math.max(settings.fps * 2, 1) === 0;
+    // Long GOP policy: keyframes only on start, resync, or explicit TV CONTROL keyframe request.
+    const keyFrame = forceKeyFrame || frameCount === 0;
     try {
       if (width === frameWidth && height === frameHeight) {
-        const wrapped = new Frame(rawFrame, { timestamp: timestampUs });
+        const wrapped = new Frame(rawFrame, { timestamp: captureTsUs });
         try {
-          recordEncodeStart(timestampUs);
+          recordEncodeStart(captureTsUs);
           encoder.encode(wrapped, { keyFrame });
           if (keyFrame) forceKeyFrame = false;
           frameCount++;
@@ -550,9 +556,9 @@ export async function startCapture(
         const ctx = getCanvasContext();
         if (ctx && canvas) {
           ctx.drawImage(rawFrame as unknown as CanvasImageSource, 0, 0, frameWidth, frameHeight);
-          const scaled = new Frame(canvas, { timestamp: timestampUs });
+          const scaled = new Frame(canvas, { timestamp: captureTsUs });
           try {
-            recordEncodeStart(timestampUs);
+            recordEncodeStart(captureTsUs);
             encoder.encode(scaled, { keyFrame });
             if (keyFrame) forceKeyFrame = false;
             frameCount++;
@@ -607,7 +613,7 @@ export async function startCapture(
             }
           }
           const frame = new Frame(frameSource, { timestamp: timestampUs });
-          const keyFrame = forceKeyFrame || frameCount === 0 || frameCount % Math.max(settings.fps * 2, 1) === 0;
+          const keyFrame = forceKeyFrame || frameCount === 0;
           try {
             recordEncodeStart(timestampUs);
             encoder.encode(frame, { keyFrame });
@@ -772,7 +778,7 @@ export async function startCapture(
     audioSampleRate: AUDIO_SAMPLE_RATE,
     audioChannels: AUDIO_CHANNELS,
     fps: settings.fps,
-    bitrateMbps: Math.min(50, Math.max(2, Math.round(activeConfig.bitrate / 100_000) / 10)),
+    bitrateMbps: Math.min(100, Math.max(2, Math.round(activeConfig.bitrate / 100_000) / 10)),
     systemAudio: audioAvailable,
   }));
   try {
@@ -816,8 +822,8 @@ export async function startCapture(
       if (bitrate === activeConfig.bitrate) return;
       activeConfig = { ...activeConfig, bitrate };
       try {
+        // Reconfigure bitrate smoothly without forcing a keyframe spike.
         encoder.configure(activeConfig);
-        forceKeyFrame = true;
       } catch (error) { console.warn("LanCast could not change the encoder bitrate", error); }
     },
     requestKeyFrame: () => { forceKeyFrame = true; },

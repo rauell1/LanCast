@@ -13,6 +13,12 @@ import type {
   UpdateProgress,
 } from "../src/types";
 
+let mediaPort: MessagePort | null = null;
+ipcRenderer.on("cast:mediaPort", (event) => {
+  mediaPort = event.ports[0] ?? null;
+  mediaPort?.start();
+});
+
 const api: LanCastApi = {
   sources: {
     list: () => ipcRenderer.invoke("sources:list") as Promise<CaptureSource[]>,
@@ -20,7 +26,17 @@ const api: LanCastApi = {
   },
   cast: {
     connect: (request) => ipcRenderer.invoke("cast:connect", request) as Promise<PairResult>,
-    sendPacket: (type, flags, timestampUs, payload) => ipcRenderer.invoke("cast:sendPacket", type, flags, timestampUs, payload) as Promise<boolean>,
+    sendPacket: (type, flags, timestampUs, payload) => {
+      // Zero-copy MessagePort fast-path for high-rate VIDEO (5) and AUDIO (6) frames.
+      if (mediaPort && (type === 5 || type === 6)) {
+        const buffer = payload.byteOffset === 0 && payload.byteLength === payload.buffer.byteLength
+          ? payload.buffer
+          : payload.slice().buffer;
+        mediaPort.postMessage({ type, flags, timestampUs, buffer }, [buffer]);
+        return Promise.resolve(true);
+      }
+      return ipcRenderer.invoke("cast:sendPacket", type, flags, timestampUs, payload) as Promise<boolean>;
+    },
     disconnect: () => ipcRenderer.invoke("cast:disconnect") as Promise<void>,
     onStatus: (callback) => {
       const listener = (_event: Electron.IpcRendererEvent, value: CastStatus) => callback(value);
