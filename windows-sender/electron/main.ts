@@ -1,11 +1,12 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, safeStorage, session as electronSession, shell, Tray } from "electron";
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, safeStorage, session as electronSession, shell, Tray } from "electron";
 import path from "node:path";
 import { CastSession } from "./castSession";
 import { ReceiverDiscovery } from "./discovery";
 import { CaptureSourceController } from "./encoder";
 import { forwardReceiverPort, installReceiverApk, launchReceiver, listAdbDevices, removeReceiverForward } from "./adbBridge";
 import { TrustStore } from "./trustStore";
-import type { CastStatus } from "../src/types";
+import { checkGitHubRelease } from "./updater";
+import type { CastStatus, TrayCommand } from "../src/types";
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -15,8 +16,44 @@ const captureController = new CaptureSourceController();
 let session: CastSession;
 let trustStore: TrustStore;
 const forwardedSerials = new Set<string>();
+let trayState = { casting: false, paused: false, receiverName: null as string | null, paired: false };
+
+function sendTrayCommand(command: TrayCommand): void {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("tray:command", command);
+}
+
+function refreshTrayMenu(): void {
+  if (!tray) return;
+  const statusLabel = trayState.casting
+    ? `${trayState.paused ? "Paused" : "Casting"}${trayState.receiverName ? ` · ${trayState.receiverName}` : ""}`
+    : trayState.paired
+      ? `Connected${trayState.receiverName ? ` · ${trayState.receiverName}` : ""}`
+      : "Not connected";
+  tray.setToolTip(`LanCast — ${statusLabel}`);
+  const items: Electron.MenuItemConstructorOptions[] = [
+    { label: statusLabel, enabled: false },
+    { type: "separator" },
+    { label: "Show LanCast", click: () => { mainWindow?.show(); mainWindow?.focus(); } },
+  ];
+  if (trayState.casting) {
+    items.push(
+      { label: trayState.paused ? "Resume casting (Ctrl+Shift+P)" : "Pause casting (Ctrl+Shift+P)", click: () => sendTrayCommand("toggle-pause") },
+      { label: "Stop casting", click: () => sendTrayCommand("stop-casting") },
+    );
+  }
+  items.push(
+    { type: "separator" },
+    { label: "Quit", click: () => { isQuitting = true; app.quit(); } },
+  );
+  tray.setContextMenu(Menu.buildFromTemplate(items));
+}
 
 function publishStatus(status: CastStatus): void {
+  trayState = { ...trayState, paired: status.paired, receiverName: status.receiverName };
+  if (!status.connected && !status.reconnecting) {
+    trayState = { ...trayState, casting: false, paused: false };
+  }
+  refreshTrayMenu();
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("cast:status", status);
 }
 
@@ -56,12 +93,7 @@ function createTray(): void {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><rect x="2" y="2" width="28" height="28" rx="8" fill="#6d7cff"/><path d="M13 9v14l11-7z" fill="#fff"/></svg>`;
     const icon = nativeImage.createFromBuffer(Buffer.from(svg));
     tray = new Tray(icon);
-    tray.setToolTip("LanCast — local screen casting");
-    tray.setContextMenu(Menu.buildFromTemplate([
-      { label: "Show LanCast", click: () => { mainWindow?.show(); mainWindow?.focus(); } },
-      { type: "separator" },
-      { label: "Quit", click: () => { isQuitting = true; app.quit(); } },
-    ]));
+    refreshTrayMenu();
     tray.on("double-click", () => { mainWindow?.show(); mainWindow?.focus(); });
   } catch { tray = null; }
 }
@@ -83,6 +115,14 @@ function registerIpc(): void {
       throw new Error("Invalid connection details.");
     }
     return session.connect({ host, port, pin: pin || undefined, remember, autoReconnect: true });
+  });
+  ipcMain.handle("cast:reportState", async (_event, state: unknown) => {
+    if (!state || typeof state !== "object") return;
+    const { casting, paused } = state as Record<string, unknown>;
+    if (typeof casting === "boolean" && typeof paused === "boolean") {
+      trayState = { ...trayState, casting, paused };
+      refreshTrayMenu();
+    }
   });
   ipcMain.handle("trust:list", async () => trustStore.list());
   ipcMain.handle("trust:forget", async (_event, receiverId: unknown) => {
@@ -128,7 +168,14 @@ function registerIpc(): void {
     await launchReceiver(serial);
   });
   ipcMain.handle("system:displaySettings", async () => {
-    await shell.openExternal("ms-settings:display");
+    if (process.platform === "win32") await shell.openExternal("ms-settings:display");
+    else if (process.platform === "darwin") await shell.openExternal("x-apple.systempreferences:com.apple.Displays-Settings.extension");
+  });
+  ipcMain.handle("system:checkForUpdates", async () => checkGitHubRelease(app.getVersion()));
+  ipcMain.handle("system:openExternal", async (_event, url: unknown) => {
+    if (typeof url === "string" && url.startsWith("https://github.com/rauell1/LanCast/")) {
+      await shell.openExternal(url);
+    }
   });
 }
 
@@ -150,6 +197,11 @@ app.whenReady().then(() => {
   });
   createWindow();
   createTray();
+  try {
+    globalShortcut.register("CommandOrControl+Shift+P", () => {
+      if (trayState.casting) sendTrayCommand("toggle-pause");
+    });
+  } catch { /* Shortcut already claimed by another app. */ }
   discovery.start((devices) => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("discovery:devices", devices);
   });
@@ -158,6 +210,7 @@ app.whenReady().then(() => {
 
 app.on("before-quit", () => {
   isQuitting = true;
+  globalShortcut.unregisterAll();
   discovery.stop();
   void session?.disconnect();
   for (const serial of forwardedSerials) void removeReceiverForward(serial);

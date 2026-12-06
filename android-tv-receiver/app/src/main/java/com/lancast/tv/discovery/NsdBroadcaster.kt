@@ -20,7 +20,12 @@ import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.NetworkInterface
 
-class NsdBroadcaster(context: Context, private val receiverId: String, private val onStatus: (String) -> Unit) {
+class NsdBroadcaster(
+    context: Context,
+    private val receiverId: String,
+    private val deviceNameProvider: () -> String = { "LanCast ${Build.MODEL.take(32)}" },
+    private val onStatus: (String) -> Unit
+) {
     private val appContext = context.applicationContext
     private val nsdManager = appContext.getSystemService(Context.NSD_SERVICE) as NsdManager
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -42,7 +47,7 @@ class NsdBroadcaster(context: Context, private val receiverId: String, private v
         } catch (_: Exception) { }
 
         val info = NsdServiceInfo().apply {
-            serviceName = "LanCast-${Build.MODEL.take(32)}"
+            serviceName = deviceNameProvider().take(48).ifBlank { "LanCast-${Build.MODEL.take(32)}" }
             serviceType = SERVICE_TYPE
             port = CastReceiverServer.PORT
             try {
@@ -82,33 +87,32 @@ class NsdBroadcaster(context: Context, private val receiverId: String, private v
         multicastLock = null
     }
 
+    @Synchronized
+    fun restart() {
+        stop()
+        start()
+    }
+
     private fun sendBeacon() {
-        val address = localIpv4() ?: return
+        val link = LocalNetworkInfo.findLocalIpv4(appContext) ?: return
         val payload = JSONObject()
             .put("service", "lancast")
             .put("version", 1)
             .put("protocol", 2)
             .put("id", receiverId)
-            .put("name", "LanCast ${Build.MODEL.take(32)}")
-            .put("ip", address.hostAddress)
+            .put("name", deviceNameProvider().take(48))
+            .put("ip", link.address.hostAddress)
             .put("port", CastReceiverServer.PORT)
             .toString()
             .toByteArray(Charsets.UTF_8)
         DatagramSocket().use { socket ->
             socket.broadcast = true
-            socket.send(DatagramPacket(payload, payload.size, InetAddress.getByName("255.255.255.255"), BEACON_PORT))
+            val targets = linkedSetOf<InetAddress>(InetAddress.getByName("255.255.255.255"))
+            link.broadcast?.let { targets.add(it) }
+            for (target in targets) {
+                try { socket.send(DatagramPacket(payload, payload.size, target, BEACON_PORT)) } catch (_: Exception) { }
+            }
         }
-    }
-
-    private fun localIpv4(): Inet4Address? {
-        return try {
-            NetworkInterface.getNetworkInterfaces()?.toList()
-                ?.asSequence()
-                ?.filter { it.isUp && !it.isLoopback }
-                ?.flatMap { it.inetAddresses.toList().asSequence() }
-                ?.filterIsInstance<Inet4Address>()
-                ?.firstOrNull { it.isSiteLocalAddress && !it.isLoopbackAddress }
-        } catch (_: Exception) { null }
     }
 
     companion object {

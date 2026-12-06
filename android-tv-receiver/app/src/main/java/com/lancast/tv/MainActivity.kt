@@ -1,10 +1,15 @@
 package com.lancast.tv
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Surface
-import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,11 +19,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import com.lancast.tv.decoder.AudioStreamPlayer
 import com.lancast.tv.decoder.HardwareVideoDecoder
+import com.lancast.tv.discovery.LocalNetworkInfo
 import com.lancast.tv.discovery.NsdBroadcaster
 import com.lancast.tv.security.PreferencesTrustedSenderStore
+import com.lancast.tv.security.TrustedSender
 import com.lancast.tv.server.CastReceiverServer
 import com.lancast.tv.server.PairingPinManager
 import com.lancast.tv.ui.CastSurfaceScreen
@@ -26,12 +36,12 @@ import com.lancast.tv.ui.RemoteCommand
 import com.lancast.tv.ui.StandbyScreen
 import com.lancast.tv.updater.TvGitHubUpdater
 import kotlinx.coroutines.launch
-import org.json.JSONObject
 import java.net.Inet4Address
 import java.net.NetworkInterface
 
 private data class ReceiverUiState(
     val connected: Boolean = false,
+    val deviceName: String = "LanCast TV",
     val ipAddress: String = "Checking…",
     val networkName: String = "SSID unavailable",
     val pin: String = "----",
@@ -42,10 +52,14 @@ private data class ReceiverUiState(
     val fps: Double = 0.0,
     val bitrateMbps: Double = 0.0,
     val latencyMs: Double? = null,
+    val decodeMs: Double = 0.0,
+    val droppedFrames: Long = 0L,
     val muted: Boolean = false,
     val paused: Boolean = false,
+    val syncOffsetMs: Int = 0,
     val codecLabel: String = "H.264",
-    val trustedSenders: List<String> = emptyList()
+    val audioLabel: String = "PCM",
+    val trustedSenders: List<TrustedSender> = emptyList()
 )
 
 class MainActivity : ComponentActivity() {
@@ -56,6 +70,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var videoDecoder: HardwareVideoDecoder
     private lateinit var audioPlayer: AudioStreamPlayer
     private lateinit var trustStore: PreferencesTrustedSenderStore
+    private var connectivityManager: ConnectivityManager? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private val pinRefreshHandler = Handler(Looper.getMainLooper())
     private val pinRefreshTask = object : Runnable {
         override fun run() {
@@ -69,38 +85,49 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_FULLSCREEN
-            or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-            or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-            or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-            or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-            or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN)
+        enableImmersiveFullscreen()
 
         pinManager = PairingPinManager()
         pinRefreshHandler.postDelayed(pinRefreshTask, 60_000L)
-        audioPlayer = AudioStreamPlayer()
         trustStore = PreferencesTrustedSenderStore(this)
         val receiverId = PreferencesTrustedSenderStore.receiverId(this)
+        val initialName = PreferencesTrustedSenderStore.receiverName(this)
         val codecs = HardwareVideoDecoder.supportedCodecs()
+        val audioCodecs = AudioStreamPlayer.supportedAudioCodecs()
         videoDecoder = HardwareVideoDecoder(
             onError = { message -> runOnUiThread { uiState = uiState.copy(status = "Video decoder: $message") } },
             onNeedKeyFrame = { if (::receiver.isInitialized) receiver.sendControl("keyframe") }
         )
-        uiState = uiState.copy(ipAddress = localIpv4(), networkName = localWifiSsid(), pin = pinManager.currentPin, trustedSenders = trustedNames())
+        audioPlayer = AudioStreamPlayer(videoPtsProvider = { videoDecoder.lastRenderedPtsUs })
+        uiState = uiState.copy(
+            deviceName = initialName,
+            ipAddress = localIpv4(),
+            networkName = localNetworkSummary(),
+            pin = pinManager.currentPin,
+            trustedSenders = trustStore.list()
+        )
+        registerNetworkMonitor()
 
         receiver = CastReceiverServer(
             context = this,
             pinManager = pinManager,
             trustStore = trustStore,
             receiverId = receiverId,
-            receiverName = "LanCast TV · ${android.os.Build.MODEL.take(32)}",
+            receiverNameProvider = { uiState.deviceName },
             codecs = codecs,
+            audioCodecs = audioCodecs,
             onStatus = { message -> runOnUiThread { uiState = uiState.copy(status = message, pin = pinManager.currentPin) } },
-            onTrustChanged = { runOnUiThread { uiState = uiState.copy(trustedSenders = trustedNames()) } },
+            onTrustChanged = { runOnUiThread { uiState = uiState.copy(trustedSenders = trustStore.list()) } },
             onConnection = { connected, _, graceful ->
                 runOnUiThread {
                     val idle = if (graceful) "Waiting for a Windows sender on port 8989" else "Connection lost. Waiting for the PC to reconnect…"
-                    uiState = uiState.copy(connected = connected, status = if (!connected) idle else uiState.status, muted = if (connected) false else uiState.muted, latencyMs = null, paused = false)
+                    uiState = uiState.copy(
+                        connected = connected,
+                        status = if (!connected) idle else uiState.status,
+                        muted = if (connected) false else uiState.muted,
+                        latencyMs = null,
+                        paused = false
+                    )
                     if (connected) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     else {
                         window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -113,19 +140,52 @@ class MainActivity : ComponentActivity() {
                 val width = config.optInt("width")
                 val height = config.optInt("height")
                 val codec = config.optString("videoCodec", "h264")
-                val label = if (codec == "h265") "H.265" else "H.264"
-                runOnUiThread { uiState = uiState.copy(width = width, height = height, codecLabel = label, paused = false, status = "Receiving ${width}×$height $label") }
+                val audioCodec = config.optString("audioCodec", AudioStreamPlayer.CODEC_PCM)
+                val label = when (codec) {
+                    "av1" -> "AV1"
+                    "h265" -> "H.265"
+                    else -> "H.264"
+                }
+                val aLabel = if (audioCodec == AudioStreamPlayer.CODEC_OPUS) "Opus" else "PCM"
+                runOnUiThread {
+                    uiState = uiState.copy(
+                        width = width,
+                        height = height,
+                        codecLabel = label,
+                        audioLabel = aLabel,
+                        paused = false,
+                        status = "Receiving ${width}×$height $label · $aLabel"
+                    )
+                }
                 videoDecoder.configure(width, height, codec)
-                try { audioPlayer.start() } catch (e: Exception) {
+                try {
+                    audioPlayer.setSyncOffsetMs(uiState.syncOffsetMs)
+                    audioPlayer.start(audioCodec)
+                } catch (e: Exception) {
                     runOnUiThread { uiState = uiState.copy(status = "Video connected; audio unavailable: ${e.message ?: "AudioTrack error"}") }
                 }
             },
             onVideo = { bytes, timestampUs, keyFrame -> videoDecoder.queueFrame(bytes, timestampUs, keyFrame) },
             onAudio = { bytes, timestampUs -> audioPlayer.enqueue(bytes, timestampUs) },
-            onStats = { fps, bitrate -> runOnUiThread { uiState = uiState.copy(fps = fps, bitrateMbps = bitrate) } },
-            onLatency = { latency -> runOnUiThread { uiState = uiState.copy(latencyMs = latency) } }
+            onStats = { fps, bitrate ->
+                runOnUiThread {
+                    uiState = uiState.copy(
+                        fps = fps,
+                        bitrateMbps = bitrate,
+                        decodeMs = videoDecoder.avgDecodeMs,
+                        droppedFrames = videoDecoder.droppedFrames
+                    )
+                }
+            },
+            onLatency = { latency -> runOnUiThread { uiState = uiState.copy(latencyMs = latency) } },
+            onRemoteControl = { action ->
+                runOnUiThread {
+                    if (action == "pause") uiState = uiState.copy(paused = true)
+                    else if (action == "resume") uiState = uiState.copy(paused = false)
+                }
+            }
         )
-        broadcaster = NsdBroadcaster(this, receiverId) { message ->
+        broadcaster = NsdBroadcaster(this, receiverId, deviceNameProvider = { uiState.deviceName }) { message ->
             runOnUiThread {
                 val idleStatus = uiState.status.startsWith("Starting") || uiState.status.startsWith("Waiting for a Windows sender") ||
                     uiState.status.startsWith("LAN discovery") || uiState.status.startsWith("mDNS registration")
@@ -144,10 +204,14 @@ class MainActivity : ComponentActivity() {
                         fps = uiState.fps,
                         bitrateMbps = uiState.bitrateMbps,
                         latencyMs = uiState.latencyMs,
+                        decodeMs = uiState.decodeMs,
+                        droppedFrames = uiState.droppedFrames,
                         status = uiState.status,
                         codecLabel = uiState.codecLabel,
+                        audioLabel = uiState.audioLabel,
                         muted = uiState.muted,
                         paused = uiState.paused,
+                        syncOffsetMs = uiState.syncOffsetMs,
                         onSurfaceChanged = { surface: Surface? -> videoDecoder.setSurface(surface) },
                         onRemote = { command -> handleRemote(command) },
                         onMute = {
@@ -155,21 +219,38 @@ class MainActivity : ComponentActivity() {
                             uiState = uiState.copy(muted = next)
                             audioPlayer.setMuted(next)
                         },
+                        onAdjustSync = { deltaMs ->
+                            val next = (uiState.syncOffsetMs + deltaMs).coerceIn(-500, 500)
+                            uiState = uiState.copy(syncOffsetMs = next)
+                            audioPlayer.setSyncOffsetMs(next)
+                        },
                         onDisconnect = { receiver.disconnectCurrent() },
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
                     StandbyScreen(
-                        deviceName = "LanCast TV · ${android.os.Build.MODEL}",
+                        deviceName = uiState.deviceName,
                         ipAddress = uiState.ipAddress,
                         networkName = uiState.networkName,
                         pairingPin = uiState.pin,
                         status = uiState.status,
                         updateStatus = uiState.updateStatus,
                         trustedSenders = uiState.trustedSenders,
+                        onRenameDevice = { newName ->
+                            val saved = PreferencesTrustedSenderStore.setReceiverName(this@MainActivity, newName)
+                            uiState = uiState.copy(deviceName = saved, status = "TV name updated to $saved")
+                            broadcaster.restart()
+                        },
+                        onForgetOne = { senderId ->
+                            trustStore.forget(senderId)
+                            uiState = uiState.copy(
+                                trustedSenders = trustStore.list(),
+                                status = "Trusted PC forgotten. It will need the PIN next time."
+                            )
+                        },
                         onForgetTrusted = {
                             trustStore.forgetAll()
-                            uiState = uiState.copy(trustedSenders = emptyList(), status = "Trusted PCs forgotten. They will need the PIN next time.")
+                            uiState = uiState.copy(trustedSenders = emptyList(), status = "All trusted PCs forgotten. They will need the PIN next time.")
                         },
                         onCheckUpdate = {
                             uiState = uiState.copy(updateStatus = "Checking GitHub Releases…")
@@ -186,7 +267,39 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun trustedNames(): List<String> = trustStore.list().map { it.name }
+    private fun enableImmersiveFullscreen() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+    }
+
+    private fun registerNetworkMonitor() {
+        try {
+            val cm = applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) { refreshNetworkInfo() }
+                override fun onLost(network: Network) { refreshNetworkInfo() }
+                override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) { refreshNetworkInfo() }
+            }
+            val request = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                .build()
+            cm.registerNetworkCallback(request, callback)
+            connectivityManager = cm
+            networkCallback = callback
+        } catch (_: Exception) { /* Fall back to static initial read */ }
+    }
+
+    private fun refreshNetworkInfo() {
+        runOnUiThread {
+            val ip = localIpv4()
+            val net = localNetworkSummary()
+            if (uiState.ipAddress != ip || uiState.networkName != net) {
+                uiState = uiState.copy(ipAddress = ip, networkName = net)
+            }
+        }
+    }
 
     private fun handleRemote(command: RemoteCommand) {
         when (command) {
@@ -212,6 +325,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         pinRefreshHandler.removeCallbacks(pinRefreshTask)
+        networkCallback?.let { cb -> try { connectivityManager?.unregisterNetworkCallback(cb) } catch (_: Exception) { } }
+        networkCallback = null
         broadcaster.stop()
         receiver.stop()
         audioPlayer.stop()
@@ -219,24 +334,8 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    @Suppress("DEPRECATION")
-    private fun localWifiSsid(): String {
-        return try {
-            val wifi = applicationContext.getSystemService(android.content.Context.WIFI_SERVICE) as android.net.wifi.WifiManager
-            val value = wifi.connectionInfo?.ssid?.trim('"')
-            value?.takeIf { it.isNotBlank() && it != "<unknown ssid>" } ?: "SSID unavailable (Android privacy restriction)"
-        } catch (_: Exception) { "SSID unavailable" }
-    }
+    private fun localNetworkSummary(): String = LocalNetworkInfo.networkSummary(this)
 
-    private fun localIpv4(): String {
-        return try {
-            val address = NetworkInterface.getNetworkInterfaces()?.toList()
-                ?.asSequence()
-                ?.filter { it.isUp && !it.isLoopback }
-                ?.flatMap { it.inetAddresses.toList().asSequence() }
-                ?.filterIsInstance<Inet4Address>()
-                ?.firstOrNull { it.isSiteLocalAddress && !it.isLoopbackAddress }
-            address?.hostAddress ?: "Unavailable, enter IP manually"
-        } catch (_: Exception) { "Unavailable, enter IP manually" }
-    }
+    private fun localIpv4(): String =
+        LocalNetworkInfo.findLocalIpv4(this)?.address?.hostAddress ?: "Check TV Wi-Fi settings"
 }

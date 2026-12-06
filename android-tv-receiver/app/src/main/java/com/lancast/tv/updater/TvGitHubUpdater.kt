@@ -22,8 +22,12 @@ class TvGitHubUpdater {
             if (apk == null) return "LanCast TV is already at the latest published version."
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !activity.packageManager.canRequestPackageInstalls()) {
                 val settingsIntent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}"))
-                activity.startActivity(settingsIntent)
-                "Allow installs from LanCast, then select Check for TV app update again."
+                try {
+                    activity.startActivity(settingsIntent)
+                    "Allow installs from LanCast, then select Check for TV app update again."
+                } catch (_: Exception) {
+                    "Open TV Settings → Apps → Special app access → Install unknown apps, allow LanCast, then check again."
+                }
             } else {
                 val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", apk)
                 val installIntent = Intent(Intent.ACTION_VIEW).apply {
@@ -42,7 +46,8 @@ class TvGitHubUpdater {
         val repository = BuildConfig.GITHUB_REPOSITORY
         val release = requestJson("https://api.github.com/repos/$repository/releases/latest")
         val latestVersion = release.optString("tag_name").removePrefix("v")
-        if (compareVersions(latestVersion, BuildConfig.VERSION_NAME) <= 0) return null
+        val cmp = compareVersions(latestVersion, BuildConfig.VERSION_NAME)
+        if (cmp < 0 || (cmp == 0 && !BuildConfig.DEBUG)) return null
         val assets = release.optJSONArray("assets") ?: throw IllegalStateException("The latest release has no APK assets")
         val supported = Build.SUPPORTED_ABIS.toList()
         val preferredNames = mutableListOf<String>()

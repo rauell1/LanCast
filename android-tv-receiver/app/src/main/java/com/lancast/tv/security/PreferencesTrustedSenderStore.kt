@@ -48,5 +48,20 @@ class PreferencesTrustedSenderStore(context: Context) : TrustedSenderStore {
             prefs.edit().putString("receiver_id", created).apply()
             return created
         }
+
+        fun receiverName(context: Context): String {
+            val prefs = context.applicationContext.getSharedPreferences("lancast_identity", Context.MODE_PRIVATE)
+            val saved = prefs.getString("receiver_name", null)?.trim()
+            if (!saved.isNullOrBlank()) return saved.take(40)
+            return "LanCast TV · ${android.os.Build.MODEL.take(32)}"
+        }
+
+        fun setReceiverName(context: Context, name: String): String {
+            val cleaned = name.trim().replace(Regex("[\\r\\n\\u0000]"), "").take(40)
+            val prefs = context.applicationContext.getSharedPreferences("lancast_identity", Context.MODE_PRIVATE)
+            if (cleaned.isBlank()) prefs.edit().remove("receiver_name").apply()
+            else prefs.edit().putString("receiver_name", cleaned).apply()
+            return receiverName(context)
+        }
     }
 }

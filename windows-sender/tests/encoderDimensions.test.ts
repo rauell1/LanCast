@@ -15,8 +15,13 @@ describe("H.264 output dimensions", () => {
     expect(result.macroblocksPerFrame).toBeLessThanOrEqual(8192);
   });
 
+  it("supports 1440p and 4K resolutions", () => {
+    expect(calculateEncoderDimensions(2560, 1440, 1440, 60)).toMatchObject({ width: 2560, height: 1440 });
+    expect(calculateEncoderDimensions(3840, 2160, 2160, 60)).toMatchObject({ width: 3840, height: 2160 });
+  });
+
   it("rejects invalid and too-small source dimensions", () => {
     expect(() => calculateEncoderDimensions(0, 1080, 1080, 30)).toThrow(/invalid dimensions/);
-    expect(() => calculateEncoderDimensions(32, 32, 540, 30)).toThrow(/supported H.264 frame size/);
+    expect(() => calculateEncoderDimensions(32, 32, 540, 30)).toThrow(/supported video frame size/);
   });
 });

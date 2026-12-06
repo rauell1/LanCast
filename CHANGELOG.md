@@ -2,7 +2,27 @@
 
 All notable changes to LanCast are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
-## [1.1.0] (unreleased)
+## [1.2.0]
+
+### Fixes
+- **Android TV IP & Wi-Fi discovery:** Uses `ConnectivityManager.getLinkProperties` (with `WifiManager` and `NetworkInterface` fallbacks) so Android 11–15 TVs reliably show their LAN IP and broadcast UDP discovery packets to both `255.255.255.255` and the local subnet broadcast address.
+- **Manual IP:port input:** The desktop sender now accepts `IP:port` (for example `192.168.1.45:8989`) in the manual address box and gives a clearer message if only a port number is entered.
+- **TV Wi-Fi OTA updater:** Safely handles TV boxes without the unknown-sources settings intent and lets debug builds upgrade directly to the signed release APK over Wi-Fi.
+
+### Performance & Streaming
+- **Hardware AV1 codec & 120 FPS:** Adds end-to-end hardware AV1 (`av01`) negotiation (Auto picks AV1 → H.265 → H.264), 120 FPS high-refresh streaming, and a 50 Mbps bitrate ceiling with 2 MiB socket receive buffers for 4K60 / 1080p120.
+- **Zero-hop `MediaStreamTrackProcessor` capture:** Reads GPU-backed `VideoFrame` objects directly from the capture track without routing through a `<video>` element or rAF loop, falling back automatically when unavailable.
+- **Opus audio compression:** Negotiates 128 kbps 48 kHz stereo Opus via `PAIR_INFO.audioCodecs` (backwards-compatible with 1.1.0 PCM peers), saving ~1.4 Mbps of bandwidth on Wi-Fi.
+- **AudioWorklet capture:** Replaces deprecated `ScriptProcessorNode` with a 20 ms `AudioWorkletNode` off the main renderer thread.
+- **Low-latency Android playback & decode HUD:** Enables `MediaFormat.KEY_LOW_LATENCY` (API 30+) and `KEY_PRIORITY` realtime decoding on `HardwareVideoDecoder`, `AudioTrack.PERFORMANCE_MODE_LOW_LATENCY` (API 26+) on `AudioStreamPlayer`, and tracks live decode latency (ms) and dropped frames on the TV HUD.
+- **A/V sync:** Adds timestamp-based audio/video alignment and live ±50 ms sync offset controls on the TV overlay.
+- **Live stream switching & 1440p / 4K:** Supports hot-swapping capture source, resolution (up to 4K), FPS, codec, and audio mid-cast without dropping the session.
+
+### Added & Improved
+- **Desktop sender UX:** Adds one-click streaming presets (Gaming 120Hz, Cinema 4K, Office, Weak Wi-Fi), live SVG bitrate & latency telemetry sparklines with link health status, persisted stream settings & last connected TV with one-click reconnect, dynamic system tray controls, global privacy-pause hotkey (`Ctrl+Shift+P`), GitHub Releases update checker, and macOS/Linux packaging targets.
+- **Android TV Privacy Shield & UX:** Pausing from either the PC (`Ctrl+Shift+P`) or TV remote activates an opaque Privacy Shield hiding the frozen frame; auto-hides the cast overlay after 4.5 seconds; adds Fit / Fill / 95% overscan-safe scaling, per-PC trust revocation, custom TV display renaming, live IP/network monitoring via `ConnectivityManager.NetworkCallback`, and modern `WindowInsetsControllerCompat` fullscreen handling.
+
+## [1.1.0]
 
 ### Security
 - New protocol version 2. Pairing now uses SPAKE2 over P-256 with the TV's PIN, so the PIN never crosses the network and cannot be guessed offline from captured traffic.

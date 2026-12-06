@@ -10,7 +10,7 @@ import {
   type ControlAction,
   type ParsedPacket,
 } from "../shared/protocol";
-import type { CastStatus, VideoCodecName } from "../src/types";
+import type { AudioCodecName, CastStatus, VideoCodecName } from "../src/types";
 import { PingTracker } from "./pingTracker";
 import { bytesToHex, constantTimeEqual, hexToBytes, PacketCipher, Spake2Party, type AuthMode, type Spake2Result } from "./secureChannel";
 import type { TrustStore } from "./trustStore";
@@ -31,6 +31,7 @@ export interface PairResult {
   receiverName: string;
   trusted: boolean;
   codecs: VideoCodecName[];
+  audioCodecs: AudioCodecName[];
 }
 
 type HandshakeState = "pair-info" | "pake-reply" | "accept" | "paired";
@@ -49,7 +50,8 @@ interface Attempt {
 const RECONNECT_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 8_000, 8_000];
 const HANDSHAKE_TIMEOUT_MS = 15_000;
 const MAX_BUFFERED_BYTES = 4 * 1024 * 1024;
-const KNOWN_CODECS: VideoCodecName[] = ["h264", "h265"];
+const KNOWN_CODECS: VideoCodecName[] = ["h264", "h265", "av1"];
+const KNOWN_AUDIO_CODECS: AudioCodecName[] = ["opus", "pcm_s16le"];
 
 const idleStatus = (message: string): CastStatus => ({
   connected: false,
@@ -63,6 +65,7 @@ const idleStatus = (message: string): CastStatus => ({
   receiverName: null,
   trusted: false,
   codecs: [],
+  audioCodecs: [],
 });
 
 export class CastSession {
@@ -90,12 +93,23 @@ export class CastSession {
   async connect(options: ConnectOptions): Promise<PairResult> {
     this.cancelReconnect();
     this.closeAttempt(false);
-    const address = options.host.trim().replace(/^\[|\]$/g, "");
-    const port = options.port;
+    let raw = options.host.trim();
+    let port = options.port;
+    const ipv4WithPort = raw.match(/^(\d{1,3}(?:\.\d{1,3}){3}):(\d{1,5})$/);
+    const ipv6WithPort = raw.match(/^\[([^\]]+)\]:(\d{1,5})$/);
+    if (ipv4WithPort) {
+      raw = ipv4WithPort[1];
+      port = Number(ipv4WithPort[2]);
+    } else if (ipv6WithPort) {
+      raw = ipv6WithPort[1];
+      port = Number(ipv6WithPort[2]);
+    }
+    const address = raw.replace(/^\[|\]$/g, "");
+    if (/^\d{1,5}$/.test(address)) throw new Error("Enter the TV's LAN IP address (for example 192.168.1.45), not just the port number.");
     if (!address || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Enter a valid receiver address and port.");
     if (!isLocalAddress(address)) throw new Error("LanCast only connects to a private/local IP address. Use the TV’s LAN IP or USB mode.");
     if (options.pin && !/^\d{4}$/.test(options.pin)) throw new Error("Enter the four-digit PIN shown on the TV.");
-    const normalized: ConnectOptions = { ...options, host: address };
+    const normalized: ConnectOptions = { ...options, host: address, port };
     this.lastOptions = normalized;
     this.update({ ...idleStatus(`Connecting to ${address}:${port}…`), epoch: this.epoch });
     return this.open(normalized);
@@ -286,6 +300,9 @@ export class CastSession {
     if (!receiverId) throw new Error("Receiver sent an invalid identity.");
     const receiverName = typeof value.receiverName === "string" ? value.receiverName.slice(0, 80) : "LanCast TV";
     const codecs = Array.isArray(value.codecs) ? KNOWN_CODECS.filter((codec) => (value.codecs as unknown[]).includes(codec)) : ["h264" as const];
+    const audioCodecs = Array.isArray(value.audioCodecs)
+      ? KNOWN_AUDIO_CODECS.filter((codec) => (value.audioCodecs as unknown[]).includes(codec))
+      : (["pcm_s16le"] as AudioCodecName[]);
     const tvTrustsUs = value.trusted === true;
     const token = this.trust.token(receiverId);
     if (!tvTrustsUs && token) this.trust.forget(receiverId);
@@ -300,7 +317,13 @@ export class CastSession {
     } else {
       throw new Error(`Enter the four-digit PIN shown on ${receiverName}.`);
     }
-    attempt.info = { receiverId, receiverName, trusted: mode === "token", codecs: codecs.length ? codecs : ["h264"] };
+    attempt.info = {
+      receiverId,
+      receiverName,
+      trusted: mode === "token",
+      codecs: codecs.length ? codecs : ["h264"],
+      audioCodecs: audioCodecs.length ? audioCodecs : ["pcm_s16le"],
+    };
     attempt.mode = mode;
     attempt.party = new Spake2Party("sender", mode, password);
     attempt.state = "pake-reply";
@@ -348,6 +371,7 @@ export class CastSession {
       receiverName: attempt.info.receiverName,
       trusted: attempt.info.trusted,
       codecs: attempt.info.codecs,
+      audioCodecs: attempt.info.audioCodecs,
     });
     this.startPing();
     attempt.settle(null, attempt.info);
@@ -412,7 +436,7 @@ export class CastSession {
 
   private update(status: CastStatus): void {
     this.status = status;
-    this.onStatus({ ...status, codecs: [...status.codecs] });
+    this.onStatus({ ...status, codecs: [...status.codecs], audioCodecs: [...status.audioCodecs] });
   }
 }
 
@@ -435,7 +459,8 @@ export function isLocalAddress(input: string): boolean {
     const octets = address.split(".").map(Number);
     const [first, second] = octets;
     return first === 10 || first === 127 || (first === 172 && second >= 16 && second <= 31) ||
-      (first === 192 && second === 168) || (first === 169 && second === 254);
+      (first === 192 && second === 168) || (first === 169 && second === 254) ||
+      (first === 100 && second >= 64 && second <= 127);
   }
   if (net.isIP(address) === 6) {
     const normalized = address.toLowerCase();

@@ -1,5 +1,7 @@
 import type { AdbDevice, ReceiverDevice, TrustedReceiver } from "../types";
 
+export interface LastTarget { host: string; port: number; name: string }
+
 interface Props {
   devices: ReceiverDevice[];
   selectedDeviceId: string;
@@ -13,6 +15,8 @@ interface Props {
   paired: boolean;
   busy: boolean;
   onConnectWifi: () => void;
+  lastTarget: LastTarget | null;
+  onReconnectLast: () => void;
   adbDevices: AdbDevice[];
   selectedAdbSerial: string;
   onSelectAdb: (serial: string) => void;
@@ -74,6 +78,11 @@ export function DeviceScanner(props: Props) {
         <button className="button button-primary button-wide" onClick={props.onConnectWifi} disabled={props.busy || props.connected || (props.pin.length !== 0 && props.pin.length !== 4) || (!props.manualIp.trim() && !selectedDevice)}>
           {props.busy ? "Connecting…" : props.paired ? "Connected to TV" : "Connect over Wi-Fi"}
         </button>
+        {props.lastTarget && !props.connected && (
+          <button className="button button-secondary button-wide" style={{ marginTop: 8 }} onClick={props.onReconnectLast} disabled={props.busy}>
+            Reconnect to {props.lastTarget.name} ({props.lastTarget.host})
+          </button>
+        )}
       </div>
 
       <div className="usb-connect">

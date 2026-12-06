@@ -1,5 +1,7 @@
-export type CaptureHeight = 540 | 720 | 1080;
-export type CaptureFrameRate = 30 | 60;
+import type { CaptureFps, CaptureResolution } from "./types";
+
+export type CaptureHeight = CaptureResolution;
+export type CaptureFrameRate = CaptureFps;
 
 export interface EncoderDimensions {
   width: number;
@@ -7,7 +9,7 @@ export interface EncoderDimensions {
   macroblocksPerFrame: number;
 }
 
-/** Keeps the output within the selected H.264 level even for ultra-wide displays. */
+/** Keeps the output within the selected H.264/HEVC level even for ultra-wide displays. */
 export function calculateEncoderDimensions(
   sourceWidth: number,
   sourceHeight: number,
@@ -18,7 +20,13 @@ export function calculateEncoderDimensions(
     throw new RangeError("Capture source has invalid dimensions");
   }
 
-  const maxMacroblocks = maxHeight === 1080 ? (fps === 60 ? 8_704 : 8_192) : (fps === 60 ? 5_120 : 3_600);
+  const maxMacroblocks = maxHeight >= 2160
+    ? 36_864
+    : maxHeight >= 1440
+      ? (fps === 60 ? 36_864 : 22_080)
+      : maxHeight === 1080
+        ? (fps === 60 ? 8_704 : 8_192)
+        : (fps === 60 ? 5_120 : 3_600);
   let scale = Math.min(1, maxHeight / sourceHeight, 4_096 / sourceWidth);
   const dimensionsAtScale = (value: number): EncoderDimensions => {
     const width = Math.max(2, Math.floor(sourceWidth * value / 2) * 2);
@@ -32,7 +40,7 @@ export function calculateEncoderDimensions(
     dimensions = dimensionsAtScale(scale);
   }
   if (dimensions.width < 64 || dimensions.height < 64 || dimensions.width > 4_096 || dimensions.height > maxHeight || dimensions.macroblocksPerFrame > maxMacroblocks) {
-    throw new RangeError("Capture source cannot be scaled to a supported H.264 frame size");
+    throw new RangeError("Capture source cannot be scaled to a supported video frame size");
   }
   return dimensions;
 }

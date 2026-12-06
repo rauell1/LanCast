@@ -1,26 +1,61 @@
-import type { CodecPreference, StreamSettings, VideoCodecName } from "../types";
+import type { AudioCodecName, AudioCodecPreference, CaptureFps, CodecPreference, StreamSettings, VideoCodecName } from "../types";
 
-interface Props { settings: StreamSettings; onChange: (settings: StreamSettings) => void; receiverCodecs: VideoCodecName[]; casting: boolean }
+interface Props {
+  settings: StreamSettings;
+  onChange: (settings: StreamSettings) => void;
+  receiverCodecs: VideoCodecName[];
+  receiverAudioCodecs: AudioCodecName[];
+  casting: boolean;
+}
+
+const presets: Array<{ id: string; label: string; detail: string; patch: Partial<StreamSettings> }> = [
+  { id: "gaming", label: "Gaming", detail: "1080p · 120 FPS", patch: { resolution: 1080, fps: 120, bitrateMbps: 22, lowLatency: true, adaptive: true, codec: "auto", audioCodec: "opus" } },
+  { id: "cinema", label: "Cinema 4K", detail: "4K · 60 FPS", patch: { resolution: 2160, fps: 60, bitrateMbps: 35, lowLatency: false, adaptive: true, codec: "auto", audioCodec: "opus" } },
+  { id: "office", label: "Office", detail: "1080p · 30 FPS", patch: { resolution: 1080, fps: 30, bitrateMbps: 8, lowLatency: true, adaptive: true, codec: "auto", audioCodec: "opus" } },
+  { id: "weak", label: "Weak Wi-Fi", detail: "720p · 30 FPS", patch: { resolution: 720, fps: 30, bitrateMbps: 4, lowLatency: true, adaptive: true, codec: "auto", audioCodec: "opus" } },
+];
 
 const codecs: Array<{ value: CodecPreference; label: string }> = [
   { value: "auto", label: "Auto" },
-  { value: "h264", label: "H.264" },
+  { value: "av1", label: "AV1" },
   { value: "h265", label: "H.265" },
+  { value: "h264", label: "H.264" },
+];
+
+const audioCodecs: Array<{ value: AudioCodecPreference; label: string }> = [
+  { value: "auto", label: "Auto" },
+  { value: "opus", label: "Opus" },
+  { value: "pcm_s16le", label: "PCM" },
 ];
 
 const resolutions: Array<{ value: StreamSettings["resolution"]; label: string; detail: string }> = [
+  { value: 2160, label: "4K", detail: "Ethernet / USB" },
+  { value: 1440, label: "1440p", detail: "5 GHz / AV1" },
   { value: 1080, label: "1080p", detail: "Crisp detail" },
   { value: 720, label: "720p", detail: "Recommended" },
   { value: 540, label: "540p", detail: "Weak Wi-Fi" },
 ];
 
-export function StreamSettingsPanel({ settings, onChange, receiverCodecs, casting }: Props) {
+const frameRates: readonly CaptureFps[] = [30, 60, 120];
+
+export function StreamSettingsPanel({ settings, onChange, receiverCodecs, receiverAudioCodecs, casting }: Props) {
   const set = (change: Partial<StreamSettings>) => onChange({ ...settings, ...change });
+  const codecNames = receiverCodecs.map((codec) => codec === "av1" ? "AV1" : codec === "h265" ? "H.265" : "H.264").join(", ");
   return (
     <section className="panel settings-panel">
       <div className="panel-heading"><div><span className="eyebrow">03 · QUALITY</span><h2>Stream settings</h2></div><span className="settings-glyph">⌘</span></div>
       <div className="setting-block">
-        <div className="subheading"><span>Resolution</span><span className="muted">Maximum output</span></div>
+        <div className="subheading"><span>Quick presets</span><span className="muted">One-click profiles</span></div>
+        <div className="choice-grid" style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }}>
+          {presets.map((preset) => (
+            <button key={preset.id} className="choice-card" onClick={() => set(preset.patch)}>
+              <strong>{preset.label}</strong><small>{preset.detail}</small>
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="setting-block">
+        <div className="subheading"><span>Resolution</span><span className="muted">{casting ? "Applies live" : "Maximum output"}</span></div>
         <div className="choice-grid resolution-grid">
           {resolutions.map((item) => <button key={item.value} className={`choice-card ${settings.resolution === item.value ? "active" : ""}`} onClick={() => set({ resolution: item.value })}>
             <strong>{item.label}</strong><small>{item.detail}</small>
@@ -28,20 +63,26 @@ export function StreamSettingsPanel({ settings, onChange, receiverCodecs, castin
         </div>
       </div>
       <div className="setting-block">
-        <div className="subheading"><span>Frame rate</span><span className="muted">Higher uses more bandwidth</span></div>
+        <div className="subheading"><span>Frame rate</span><span className="muted">{casting ? "Applies live" : "120 FPS for high-refresh TVs"}</span></div>
         <div className="segmented-control">
-          {[30, 60].map((fps) => <button key={fps} className={settings.fps === fps ? "active" : ""} onClick={() => set({ fps: fps as 30 | 60 })}>{fps} FPS</button>)}
+          {frameRates.map((fps) => <button key={fps} className={settings.fps === fps ? "active" : ""} onClick={() => set({ fps })}>{fps} FPS</button>)}
         </div>
       </div>
       <div className="setting-block bitrate-block">
         <div className="subheading"><span>{settings.adaptive ? "Maximum bitrate" : "Video bitrate"}</span><strong>{settings.bitrateMbps} Mbps</strong></div>
-        <input className="range" type="range" min={2} max={15} step={1} value={settings.bitrateMbps} onChange={(event) => set({ bitrateMbps: Number(event.target.value) })} aria-label="Video bitrate in megabits per second" />
-        <div className="range-labels"><span>2 · less bandwidth</span><span>15 · sharper image</span></div>
+        <input className="range" type="range" min={2} max={50} step={1} value={settings.bitrateMbps} onChange={(event) => set({ bitrateMbps: Number(event.target.value) })} aria-label="Video bitrate in megabits per second" />
+        <div className="range-labels"><span>2 · low bandwidth</span><span>50 · 4K60 / 1080p120</span></div>
       </div>
       <div className="setting-block">
-        <div className="subheading"><span>Codec</span><span className="muted">{receiverCodecs.length ? `TV decodes ${receiverCodecs.map((codec) => codec === "h265" ? "H.265" : "H.264").join(" and ")}` : "Auto picks H.265 when both sides support it"}</span></div>
+        <div className="subheading"><span>Video codec</span><span className="muted">{receiverCodecs.length ? `TV decodes ${codecNames}` : "Auto picks AV1 → H.265 → H.264"}</span></div>
         <div className="segmented-control">
-          {codecs.map((item) => <button key={item.value} disabled={casting} className={settings.codec === item.value ? "active" : ""} onClick={() => set({ codec: item.value })}>{item.label}</button>)}
+          {codecs.map((item) => <button key={item.value} className={settings.codec === item.value ? "active" : ""} onClick={() => set({ codec: item.value })}>{item.label}</button>)}
+        </div>
+      </div>
+      <div className="setting-block">
+        <div className="subheading"><span>Audio codec</span><span className="muted">{receiverAudioCodecs.includes("opus") ? "Opus saves ~1.4 Mbps over PCM" : "TV accepts PCM 16-bit"}</span></div>
+        <div className="segmented-control">
+          {audioCodecs.map((item) => <button key={item.value} className={settings.audioCodec === item.value ? "active" : ""} onClick={() => set({ audioCodec: item.value })}>{item.label}</button>)}
         </div>
       </div>
       <label className="audio-toggle-row compact-toggle">
@@ -52,7 +93,7 @@ export function StreamSettingsPanel({ settings, onChange, receiverCodecs, castin
         <div className="latency-icon">↯</div><div className="audio-copy"><strong>Low-latency mode</strong><span>Prioritize responsiveness over buffering</span></div>
         <span className="switch"><input type="checkbox" checked={settings.lowLatency} onChange={(event) => set({ lowLatency: event.target.checked })} /><span className="switch-track" /></span>
       </label>
-      <div className="quality-hint"><span>✦</span><p>For 2.4 GHz Wi-Fi, try 720p at 30 FPS and 4 to 6 Mbps. Actual quality depends on the sender encoder, receiver, and network.</p></div>
+      <div className="quality-hint"><span>✦</span><p>Auto mode selects hardware AV1 or H.265 when both devices support it. Use Gaming (120 FPS) or Cinema 4K over 5 GHz Wi-Fi, Ethernet, or USB.</p></div>
     </section>
   );
 }

@@ -1,15 +1,19 @@
 package com.lancast.tv.decoder
 
 import android.media.MediaCodec
+import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.media.MediaFormat
+import android.os.Build
 import android.os.SystemClock
 import android.view.Surface
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
-/** H.264 or H.265 decoder whose output is rendered directly to the supplied SurfaceView surface. */
+/** H.264, H.265, or AV1 decoder whose output is rendered directly to the supplied SurfaceView surface. */
 class HardwareVideoDecoder(
     private val onError: (String) -> Unit = {},
     /** Called (at most once a second) when frames are being skipped until the next keyframe. */
@@ -20,12 +24,21 @@ class HardwareVideoDecoder(
     private val queue = ArrayBlockingQueue<EncodedFrame>(4)
     private val running = AtomicBoolean(false)
     private val lock = Any()
+    private val enqueueTimesNs = ConcurrentHashMap<Long, Long>()
+    private val droppedCounter = AtomicLong(0L)
     @Volatile private var surface: Surface? = null
     @Volatile private var width = 0
     @Volatile private var height = 0
     @Volatile private var waitingForKeyFrame = true
     @Volatile private var mimeType = MediaFormat.MIMETYPE_VIDEO_AVC
     @Volatile private var lastKeyFrameRequestMs = 0L
+    /** Latest presentation timestamp rendered to the surface, used for A/V sync. */
+    @Volatile var lastRenderedPtsUs: Long = 0L
+        private set
+    /** Exponential moving average of hardware decode latency in milliseconds. */
+    @Volatile var avgDecodeMs: Double = 0.0
+        private set
+    val droppedFrames: Long get() = droppedCounter.get()
     private var worker: Thread? = null
 
     fun setSurface(value: Surface?) {
@@ -42,7 +55,11 @@ class HardwareVideoDecoder(
             onError("The sender selected an unsupported video size")
             return
         }
-        val mime = if (codec == "h265") MediaFormat.MIMETYPE_VIDEO_HEVC else MediaFormat.MIMETYPE_VIDEO_AVC
+        val mime = when (codec) {
+            "av1" -> MIME_AV1
+            "h265" -> MediaFormat.MIMETYPE_VIDEO_HEVC
+            else -> MediaFormat.MIMETYPE_VIDEO_AVC
+        }
         synchronized(lock) {
             if (width == videoWidth && height == videoHeight && mimeType == mime && running.get()) {
                 waitingForKeyFrame = true
@@ -61,11 +78,13 @@ class HardwareVideoDecoder(
         if (data.isEmpty() || data.size > MAX_FRAME_BYTES) return
         val frame = EncodedFrame(data.copyOf(), ptsUs.coerceAtLeast(0L), keyFrame)
         if (waitingForKeyFrame && !keyFrame) {
+            droppedCounter.incrementAndGet()
             requestKeyFrame()
             return
         }
         if (!queue.offer(frame)) {
             val dropped = queue.poll()
+            droppedCounter.incrementAndGet()
             if (dropped?.keyFrame == true && !keyFrame) {
                 queue.clear()
                 waitingForKeyFrame = true
@@ -90,7 +109,11 @@ class HardwareVideoDecoder(
         val currentSurface = surface
         if (running.get() || currentSurface == null || !currentSurface.isValid || width == 0 || height == 0) return
         queue.clear()
+        enqueueTimesNs.clear()
+        droppedCounter.set(0L)
+        avgDecodeMs = 0.0
         waitingForKeyFrame = true
+        lastRenderedPtsUs = 0L
         running.set(true)
         val mime = mimeType
         worker = Thread({ decodeLoop(currentSurface, width, height, mime) }, "LanCast-Decoder").apply {
@@ -105,7 +128,9 @@ class HardwareVideoDecoder(
         try { worker?.join(700) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
         worker = null
         queue.clear()
+        enqueueTimesNs.clear()
         waitingForKeyFrame = true
+        lastRenderedPtsUs = 0L
     }
 
     private fun decodeLoop(target: Surface, videoWidth: Int, videoHeight: Int, mime: String) {
@@ -114,6 +139,16 @@ class HardwareVideoDecoder(
             decoder = MediaCodec.createDecoderByType(mime)
             val format = MediaFormat.createVideoFormat(mime, videoWidth, videoHeight)
             format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, MAX_FRAME_BYTES)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                format.setInteger(MediaFormat.KEY_PRIORITY, 0)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val supportsLowLatency = try {
+                    decoder.codecInfo.getCapabilitiesForType(mime)
+                        .isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency)
+                } catch (_: Exception) { false }
+                if (supportsLowLatency) format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+            }
             decoder.configure(format, target, null, 0)
             decoder.start()
             val info = MediaCodec.BufferInfo()
@@ -129,6 +164,8 @@ class HardwareVideoDecoder(
                 }
                 input.clear()
                 input.put(frame.bytes)
+                if (enqueueTimesNs.size > 32) enqueueTimesNs.clear()
+                enqueueTimesNs[frame.ptsUs] = SystemClock.elapsedRealtimeNanos()
                 decoder.queueInputBuffer(inputIndex, 0, frame.bytes.size, frame.ptsUs, 0)
             }
         } catch (e: Exception) {
@@ -144,7 +181,17 @@ class HardwareVideoDecoder(
         while (true) {
             val index = codec.dequeueOutputBuffer(info, 0)
             when {
-                index >= 0 -> codec.releaseOutputBuffer(index, true)
+                index >= 0 -> {
+                    if (info.presentationTimeUs > 0L) {
+                        lastRenderedPtsUs = info.presentationTimeUs
+                        val queuedAt = enqueueTimesNs.remove(info.presentationTimeUs)
+                        if (queuedAt != null) {
+                            val decodeMs = ((SystemClock.elapsedRealtimeNanos() - queuedAt).coerceAtLeast(0L)) / 1_000_000.0
+                            avgDecodeMs = if (avgDecodeMs <= 0.0) decodeMs else (avgDecodeMs * 0.85 + decodeMs * 0.15)
+                        }
+                    }
+                    codec.releaseOutputBuffer(index, true)
+                }
                 index == MediaCodec.INFO_TRY_AGAIN_LATER -> return
                 index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> Unit
                 else -> return
@@ -153,17 +200,29 @@ class HardwareVideoDecoder(
     }
 
     companion object {
+        private const val MIME_AV1 = "video/av01"
         private const val MAX_FRAME_BYTES = 4 * 1024 * 1024
         private const val KEY_FRAME_REQUEST_INTERVAL_MS = 1_000L
 
-        /** Codecs this TV can decode in hardware or software, as protocol names. H.264 is always listed. */
+        /** Codecs this TV can decode, as protocol names. H.264 is always listed. */
         fun supportedCodecs(): List<String> {
-            val hevc = try {
-                MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
+            val list = mutableListOf("h264")
+            try {
+                val infos = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+                val hevc = infos.any { info ->
                     !info.isEncoder && info.supportedTypes.any { it.equals(MediaFormat.MIMETYPE_VIDEO_HEVC, ignoreCase = true) }
                 }
-            } catch (_: Exception) { false }
-            return if (hevc) listOf("h264", "h265") else listOf("h264")
+                if (hevc) list.add("h265")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val hwAv1 = infos.any { info ->
+                        !info.isEncoder &&
+                            info.isHardwareAccelerated &&
+                            info.supportedTypes.any { it.equals(MIME_AV1, ignoreCase = true) }
+                    }
+                    if (hwAv1) list.add("av1")
+                }
+            } catch (_: Exception) { }
+            return list
         }
     }
 }

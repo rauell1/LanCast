@@ -24,7 +24,8 @@ class ReceiverHandshake(
     private val trustStore: TrustedSenderStore,
     private val receiverId: String,
     private val receiverName: String,
-    private val codecs: List<String>
+    private val codecs: List<String>,
+    private val audioCodecs: List<String> = listOf("pcm_s16le")
 ) {
     class Session(
         val senderId: String,
@@ -51,7 +52,8 @@ class ReceiverHandshake(
             .put("receiverName", receiverName)
             .put("trusted", knownToken != null)
             .put("pinLocked", pinManager.isLocked())
-            .put("codecs", JSONArray(codecs)))
+            .put("codecs", JSONArray(codecs))
+            .put("audioCodecs", JSONArray(audioCodecs)))
 
         val pake = expect(input, CastProtocol.Type.PAKE, output)
         val mode = when (pake.optString("auth")) {

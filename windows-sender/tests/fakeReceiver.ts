@@ -7,6 +7,7 @@ export interface FakeReceiverOptions {
   pin: string;
   receiverId?: string;
   codecs?: string[];
+  audioCodecs?: string[];
 }
 
 /** A minimal protocol-2 TV used to exercise the real sender session end to end. */
@@ -78,7 +79,13 @@ export class FakeReceiver {
           const body = JSON.parse(new TextDecoder().decode(packet.payload)) as Record<string, string | boolean>;
           if (packet.type === MESSAGE.HELLO) {
             senderId = String(body.senderId);
-            clear(MESSAGE.PAIR_INFO, { receiverId: this.receiverId, receiverName: "Fake TV", trusted: this.tokens.has(senderId), codecs: this.options.codecs ?? ["h264", "h265"] });
+            clear(MESSAGE.PAIR_INFO, {
+              receiverId: this.receiverId,
+              receiverName: "Fake TV",
+              trusted: this.tokens.has(senderId),
+              codecs: this.options.codecs ?? ["h264", "h265"],
+              audioCodecs: this.options.audioCodecs ?? ["opus", "pcm_s16le"],
+            });
           } else if (packet.type === MESSAGE.PAKE) {
             mode = String(body.auth);
             remember = body.remember === true;

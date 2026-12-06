@@ -1,6 +1,8 @@
 # Gradle and Android Studio
 .gradle/
+.kotlin/
 **/.gradle/
+.kotlin/
 **/build/
 **/local.properties
 **/captures/

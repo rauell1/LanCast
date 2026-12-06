@@ -1,7 +1,7 @@
 import { FLAG_KEY_FRAME, MESSAGE } from "../shared/protocol";
-import { codecCandidates, codecString } from "./codecs";
+import { audioCodecCandidates, codecCandidates, codecString } from "./codecs";
 import { calculateEncoderDimensions } from "./encoderDimensions";
-import type { StreamSettings, VideoCodecName } from "./types";
+import type { AudioCodecName, StreamSettings, VideoCodecName } from "./types";
 
 interface EncodedChunkLike {
   readonly type: "key" | "delta";
@@ -27,38 +27,149 @@ interface EncoderLike {
   encode(frame: FrameLike, options?: { keyFrame?: boolean }): void;
   close(): void;
 }
-interface FrameLike { close(): void }
+interface FrameLike {
+  readonly displayWidth?: number;
+  readonly displayHeight?: number;
+  readonly codedWidth?: number;
+  readonly codedHeight?: number;
+  close(): void;
+}
 interface FrameConstructorLike {
-  new(source: CanvasImageSource, init: { timestamp: number }): FrameLike;
+  new(source: CanvasImageSource | FrameLike, init: { timestamp: number }): FrameLike;
 }
 interface EncoderConstructorLike {
   new(init: { output: (chunk: EncodedChunkLike) => void; error: (error: DOMException) => void }): EncoderLike;
   isConfigSupported(config: EncoderConfigLike): Promise<{ supported: boolean }>;
 }
+interface TrackProcessorLike {
+  readonly readable: ReadableStream<FrameLike>;
+}
+interface TrackProcessorConstructorLike {
+  new(init: { track: MediaStreamTrack }): TrackProcessorLike;
+}
+
+interface AudioChunkLike {
+  readonly timestamp: number;
+  readonly byteLength: number;
+  copyTo(destination: BufferSource): void;
+}
+interface AudioEncoderConfigLike {
+  codec: string;
+  sampleRate: number;
+  numberOfChannels: number;
+  bitrate: number;
+  opus?: { frameDuration?: number; signal?: "auto" | "music" | "voice" };
+}
+interface AudioDataInitLike {
+  format: "f32-planar";
+  sampleRate: number;
+  numberOfFrames: number;
+  numberOfChannels: number;
+  timestamp: number;
+  data: Float32Array;
+}
+interface AudioDataLike { close(): void }
+interface AudioDataConstructorLike {
+  new(init: AudioDataInitLike): AudioDataLike;
+}
+interface AudioEncoderLike {
+  readonly state: "unconfigured" | "configured" | "closed";
+  readonly encodeQueueSize?: number;
+  configure(config: AudioEncoderConfigLike): void;
+  encode(data: AudioDataLike): void;
+  close(): void;
+}
+interface AudioEncoderConstructorLike {
+  new(init: { output: (chunk: AudioChunkLike) => void; error: (error: DOMException) => void }): AudioEncoderLike;
+  isConfigSupported(config: AudioEncoderConfigLike): Promise<{ supported: boolean }>;
+}
 
 const MAX_ENCODER_QUEUE = 3;
+const AUDIO_SAMPLE_RATE = 48_000;
+const AUDIO_CHANNELS = 2;
+const OPUS_FRAME_SAMPLES = 960; // 20 ms at 48 kHz
+const OPUS_BITRATE = 128_000;
+
+/**
+ * AudioWorklet processor source that packs 20 ms (960-sample) stereo float32 planar frames
+ * off the main renderer thread, avoiding ScriptProcessorNode's main-thread jank and 42 ms delay.
+ */
+const PCM_WORKLET_SOURCE = `
+class LanCastAudioWorklet extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.frameSize = ${OPUS_FRAME_SAMPLES};
+    this.left = new Float32Array(this.frameSize);
+    this.right = new Float32Array(this.frameSize);
+    this.offset = 0;
+  }
+  process(inputs) {
+    const input = inputs[0];
+    if (!input || input.length === 0) return true;
+    const ch0 = input[0];
+    if (!ch0) return true;
+    const ch1 = input.length > 1 && input[1] ? input[1] : ch0;
+    let i = 0;
+    while (i < ch0.length) {
+      const take = Math.min(ch0.length - i, this.frameSize - this.offset);
+      this.left.set(ch0.subarray(i, i + take), this.offset);
+      this.right.set(ch1.subarray(i, i + take), this.offset);
+      this.offset += take;
+      i += take;
+      if (this.offset === this.frameSize) {
+        const planar = new Float32Array(this.frameSize * 2);
+        planar.set(this.left, 0);
+        planar.set(this.right, this.frameSize);
+        this.port.postMessage(planar, [planar.buffer]);
+        this.offset = 0;
+      }
+    }
+    return true;
+  }
+}
+registerProcessor("lancast-audio-worklet", LanCastAudioWorklet);
+`;
 
 export interface CaptureStats { sentFrames: number; droppedFrames: number }
 
 export interface CaptureSession {
   audioAvailable: boolean;
   codec: VideoCodecName;
+  audioCodec: AudioCodecName;
+  capturePipeline: "direct" | "video";
   readonly bitrateMbps: number;
   readonly paused: boolean;
   /** Changes the live encoder bitrate without restarting capture. */
   setBitrate(mbps: number): void;
   requestKeyFrame(): void;
-  pause(): void;
-  resume(): void;
+  pause(notifyReceiver?: boolean): void;
+  resume(notifyReceiver?: boolean): void;
   /** Resends the stream configuration and a keyframe, used after a reconnect. */
   resync(): Promise<void>;
   /** Returns and resets frame counters since the previous call. */
   takeStats(): CaptureStats;
-  stop(): Promise<void>;
+  /** Stops capture/encoding. Pass disconnect=false when hot-swapping capture settings mid-session. */
+  stop(disconnect?: boolean): Promise<void>;
+}
+
+function planarFloatToPcm16(planar: Float32Array, frames: number): Uint8Array {
+  const pcm = new Uint8Array(frames * 4);
+  const view = new DataView(pcm.buffer);
+  for (let index = 0; index < frames; index++) {
+    const l = Math.max(-1, Math.min(1, planar[index]));
+    const r = Math.max(-1, Math.min(1, planar[frames + index]));
+    view.setInt16(index * 4, Math.round(l * (l < 0 ? 32768 : 32767)), true);
+    view.setInt16(index * 4 + 2, Math.round(r * (r < 0 ? 32768 : 32767)), true);
+  }
+  return pcm;
 }
 
 /** Capture and encode loop. It is started only from the user's Start Casting action. */
-export async function startCapture(settings: StreamSettings, receiverCodecs: readonly VideoCodecName[] = ["h264"]): Promise<CaptureSession> {
+export async function startCapture(
+  settings: StreamSettings,
+  receiverCodecs: readonly VideoCodecName[] = ["h264"],
+  receiverAudioCodecs: readonly AudioCodecName[] = ["pcm_s16le"],
+): Promise<CaptureSession> {
   const maxHeight = settings.resolution;
   const stream = await navigator.mediaDevices.getDisplayMedia({
     video: {
@@ -72,62 +183,112 @@ export async function startCapture(settings: StreamSettings, receiverCodecs: rea
   const videoTrack = stream.getVideoTracks()[0];
   if (!videoTrack) {
     releaseTracks();
-    throw new Error("Windows did not provide a video capture track.");
-  }
-
-  const video = document.createElement("video");
-  video.muted = true;
-  video.playsInline = true;
-  video.srcObject = stream;
-  const releaseCapture = () => {
-    video.pause();
-    video.srcObject = null;
-    releaseTracks();
-  };
-  try {
-    await video.play();
-    if (!video.videoWidth || !video.videoHeight) {
-      await new Promise<void>((resolve, reject) => {
-        const finish = (error?: Error) => {
-          window.clearTimeout(timeout);
-          video.removeEventListener("loadedmetadata", onMetadata);
-          if (error) reject(error); else resolve();
-        };
-        const onMetadata = () => video.videoWidth && video.videoHeight
-          ? finish()
-          : finish(new Error("Windows returned a capture source with no video dimensions."));
-        const timeout = window.setTimeout(() => finish(new Error("Timed out waiting for display frames.")), 8_000);
-        video.addEventListener("loadedmetadata", onMetadata, { once: true });
-        if (video.videoWidth && video.videoHeight) finish();
-      });
-    }
-  } catch (error) {
-    releaseCapture();
-    throw error;
-  }
-
-  let dimensions: ReturnType<typeof calculateEncoderDimensions>;
-  try { dimensions = calculateEncoderDimensions(video.videoWidth, video.videoHeight, maxHeight, settings.fps); }
-  catch (error) {
-    releaseCapture();
-    throw new Error(`Capture source is outside the supported H.264 dimensions: ${(error as Error).message}`);
-  }
-  const { width: frameWidth, height: frameHeight } = dimensions;
-  const canvas = document.createElement("canvas");
-  canvas.width = frameWidth;
-  canvas.height = frameHeight;
-  const context = canvas.getContext("2d", { alpha: false, desynchronized: true });
-  if (!context) {
-    releaseCapture();
-    throw new Error("Canvas capture is unavailable in this Electron build.");
+    throw new Error("The system did not provide a video capture track.");
   }
 
   const Encoder = (globalThis as unknown as { VideoEncoder?: EncoderConstructorLike }).VideoEncoder;
   const Frame = (globalThis as unknown as { VideoFrame?: FrameConstructorLike }).VideoFrame;
+  const TrackProcessor = (globalThis as unknown as { MediaStreamTrackProcessor?: TrackProcessorConstructorLike }).MediaStreamTrackProcessor;
   if (!Encoder || !Frame) {
-    releaseCapture();
-    throw new Error("This Electron runtime does not provide WebCodecs H.264 encoding.");
+    releaseTracks();
+    throw new Error("This Electron runtime does not provide WebCodecs encoding.");
   }
+
+  // Prefer zero-hop MediaStreamTrackProcessor for direct GPU VideoFrames; fall back to <video> element.
+  let reader: ReadableStreamDefaultReader<FrameLike> | null = null;
+  let firstDirectFrame: FrameLike | null = null;
+  let video: HTMLVideoElement | null = null;
+  let sourceWidth = 0;
+  let sourceHeight = 0;
+  let capturePipeline: "direct" | "video" = "video";
+
+  const releaseCapture = () => {
+    try { firstDirectFrame?.close(); } catch { /* Ignore */ }
+    firstDirectFrame = null;
+    if (reader) {
+      void reader.cancel().catch(() => undefined);
+      reader = null;
+    }
+    if (video) {
+      video.pause();
+      video.srcObject = null;
+      video = null;
+    }
+    releaseTracks();
+  };
+
+  if (TrackProcessor) {
+    try {
+      const processor = new TrackProcessor({ track: videoTrack });
+      reader = processor.readable.getReader();
+      const first = await Promise.race([
+        reader.read(),
+        new Promise<{ value?: FrameLike; done: boolean }>((_, reject) =>
+          window.setTimeout(() => reject(new Error("Timed out waiting for display frames.")), 6_000),
+        ),
+      ]);
+      if (first.value && !first.done) {
+        firstDirectFrame = first.value;
+        sourceWidth = first.value.displayWidth || first.value.codedWidth || 0;
+        sourceHeight = first.value.displayHeight || first.value.codedHeight || 0;
+        if (sourceWidth > 0 && sourceHeight > 0) capturePipeline = "direct";
+      }
+    } catch {
+      try { firstDirectFrame?.close(); } catch { /* Ignore */ }
+      firstDirectFrame = null;
+      if (reader) { void reader.cancel().catch(() => undefined); reader = null; }
+    }
+  }
+
+  if (capturePipeline !== "direct") {
+    const el = document.createElement("video");
+    el.muted = true;
+    el.playsInline = true;
+    el.srcObject = stream;
+    video = el;
+    try {
+      await el.play();
+      if (!el.videoWidth || !el.videoHeight) {
+        await new Promise<void>((resolve, reject) => {
+          const finish = (error?: Error) => {
+            window.clearTimeout(timeout);
+            el.removeEventListener("loadedmetadata", onMetadata);
+            if (error) reject(error); else resolve();
+          };
+          const onMetadata = () => el.videoWidth && el.videoHeight
+            ? finish()
+            : finish(new Error("Capture source returned no video dimensions."));
+          const timeout = window.setTimeout(() => finish(new Error("Timed out waiting for display frames.")), 8_000);
+          el.addEventListener("loadedmetadata", onMetadata, { once: true });
+          if (el.videoWidth && el.videoHeight) finish();
+        });
+      }
+      sourceWidth = el.videoWidth;
+      sourceHeight = el.videoHeight;
+    } catch (error) {
+      releaseCapture();
+      throw error;
+    }
+  }
+
+  let dimensions: ReturnType<typeof calculateEncoderDimensions>;
+  try { dimensions = calculateEncoderDimensions(sourceWidth, sourceHeight, maxHeight, settings.fps); }
+  catch (error) {
+    releaseCapture();
+    throw new Error(`Capture source is outside the supported video dimensions: ${(error as Error).message}`);
+  }
+  const { width: frameWidth, height: frameHeight } = dimensions;
+  let canvas: HTMLCanvasElement | null = null;
+  let context: CanvasRenderingContext2D | null = null;
+  const getCanvasContext = () => {
+    if (!canvas) {
+      canvas = document.createElement("canvas");
+      canvas.width = frameWidth;
+      canvas.height = frameHeight;
+      context = canvas.getContext("2d", { alpha: false, desynchronized: true });
+    }
+    return context;
+  };
 
   let selectedConfig: EncoderConfigLike | null = null;
   let selectedCodec: VideoCodecName = "h264";
@@ -139,10 +300,10 @@ export async function startCapture(settings: StreamSettings, receiverCodecs: rea
       bitrate: Math.round(settings.bitrateMbps * 1_000_000),
       framerate: settings.fps,
       latencyMode: settings.lowLatency ? "realtime" : "quality",
-      ...(codec === "h265" ? { hevc: { format: "annexb" as const } } : { avc: { format: "annexb" as const } }),
+      ...(codec === "h265" ? { hevc: { format: "annexb" as const } } : codec === "h264" ? { avc: { format: "annexb" as const } } : {}),
     };
-    // HEVC is only worth it with a hardware encoder; H.264 may fall back to software.
-    const accelerations = codec === "h265" ? (["prefer-hardware"] as const) : (["prefer-hardware", "prefer-software"] as const);
+    // AV1 and HEVC are only used with hardware encoders; H.264 may fall back to software.
+    const accelerations = codec === "h264" ? (["prefer-hardware", "prefer-software"] as const) : (["prefer-hardware"] as const);
     for (const hardwareAcceleration of accelerations) {
       const candidate = { ...baseConfig, hardwareAcceleration };
       try {
@@ -156,9 +317,7 @@ export async function startCapture(settings: StreamSettings, receiverCodecs: rea
   }
   if (!selectedConfig) {
     releaseCapture();
-    throw new Error(settings.codec === "h265"
-      ? "No H.265 or H.264 encoder is available in this Windows/Electron environment."
-      : "No H.264 encoder is available in this Windows/Electron environment.");
+    throw new Error("No supported hardware or software video encoder is available in this environment.");
   }
   let activeConfig: EncoderConfigLike = selectedConfig;
 
@@ -173,9 +332,12 @@ export async function startCapture(settings: StreamSettings, receiverCodecs: rea
   let nextFrameHandle = 0;
   let frameCallbackHandle = 0;
   let audioContext: AudioContext | null = null;
+  let audioWorkletNode: AudioWorkletNode | null = null;
   let audioProcessor: ScriptProcessorNode | null = null;
   let audioSource: MediaStreamAudioSourceNode | null = null;
+  let audioEncoder: AudioEncoderLike | null = null;
   let audioAvailable = false;
+  let selectedAudioCodec: AudioCodecName = "pcm_s16le";
   let mediaReady = false;
   let encoder: EncoderLike;
   let stopInternal: () => Promise<void> = async () => undefined;
@@ -193,7 +355,7 @@ export async function startCapture(settings: StreamSettings, receiverCodecs: rea
       }
       pendingVideo++;
     } else {
-      if (pendingAudio >= 3) return;
+      if (pendingAudio >= 4) return;
       pendingAudio++;
     }
     try {
@@ -202,7 +364,6 @@ export async function startCapture(settings: StreamSettings, receiverCodecs: rea
         if (accepted) sentFrames++;
         else {
           droppedFrames++;
-          // A lost keyframe leaves the TV unable to decode until the next one, so ask for it now.
           forceKeyFrame = true;
         }
       }
@@ -212,6 +373,11 @@ export async function startCapture(settings: StreamSettings, receiverCodecs: rea
       if (kind === "video") pendingVideo--;
       else pendingAudio--;
     }
+  };
+
+  const sendControlAction = (action: "pause" | "resume") => {
+    const payload = new TextEncoder().encode(JSON.stringify({ action }));
+    void window.lancast.cast.sendPacket(MESSAGE.CONTROL, 0, 0, payload).catch(() => undefined);
   };
 
   try {
@@ -226,7 +392,7 @@ export async function startCapture(settings: StreamSettings, receiverCodecs: rea
     encoder.configure(activeConfig);
   } catch (error) {
     releaseCapture();
-    throw new Error(`Could not start H.264 encoder: ${(error as Error).message}`);
+    throw new Error(`Could not start video encoder: ${(error as Error).message}`);
   }
 
   const audioTrack = stream.getAudioTracks()[0];
@@ -235,25 +401,98 @@ export async function startCapture(settings: StreamSettings, receiverCodecs: rea
     if (stopped) return;
     stopped = true;
     if (nextFrameHandle) cancelAnimationFrame(nextFrameHandle);
-    const callbackVideo = video as HTMLVideoElement & { cancelVideoFrameCallback?: (id: number) => void };
-    if (frameCallbackHandle && callbackVideo.cancelVideoFrameCallback) callbackVideo.cancelVideoFrameCallback(frameCallbackHandle);
+    const callbackVideo = video as (HTMLVideoElement & { cancelVideoFrameCallback?: (id: number) => void }) | null;
+    if (frameCallbackHandle && callbackVideo?.cancelVideoFrameCallback) callbackVideo.cancelVideoFrameCallback(frameCallbackHandle);
     try { encoder.close(); } catch { /* Already closed by the encoder runtime. */ }
+    try { audioEncoder?.close(); } catch { /* Already closed. */ }
+    audioEncoder = null;
+    audioWorkletNode?.disconnect();
+    audioWorkletNode = null;
     audioProcessor?.disconnect();
+    audioProcessor = null;
     audioSource?.disconnect();
+    audioSource = null;
     if (audioContext && audioContext.state !== "closed") await audioContext.close().catch(() => undefined);
+    audioContext = null;
     videoTrack.removeEventListener("ended", handleCaptureEnded);
     releaseCapture();
   };
 
+  const encodeOneFrame = (rawFrame: FrameLike, width: number, height: number) => {
+    const now = performance.now();
+    if (paused || now - lastVideoTime < frameIntervalMs * 0.85 || (encoder.encodeQueueSize ?? 0) >= MAX_ENCODER_QUEUE) {
+      rawFrame.close();
+      return;
+    }
+    lastVideoTime = now;
+    const timestampUs = Math.round(now * 1_000);
+    const keyFrame = forceKeyFrame || frameCount === 0 || frameCount % Math.max(settings.fps * 2, 1) === 0;
+    try {
+      if (width === frameWidth && height === frameHeight) {
+        const wrapped = new Frame(rawFrame, { timestamp: timestampUs });
+        try {
+          encoder.encode(wrapped, { keyFrame });
+          if (keyFrame) forceKeyFrame = false;
+          frameCount++;
+        } finally {
+          wrapped.close();
+          rawFrame.close();
+        }
+      } else {
+        const ctx = getCanvasContext();
+        if (ctx && canvas) {
+          ctx.drawImage(rawFrame as unknown as CanvasImageSource, 0, 0, frameWidth, frameHeight);
+          const scaled = new Frame(canvas, { timestamp: timestampUs });
+          try {
+            encoder.encode(scaled, { keyFrame });
+            if (keyFrame) forceKeyFrame = false;
+            frameCount++;
+          } finally {
+            scaled.close();
+          }
+        }
+        rawFrame.close();
+      }
+    } catch (error) {
+      try { rawFrame.close(); } catch { /* Ignore */ }
+      console.error("LanCast frame encode error", error);
+    }
+  };
+
+  const runDirectCaptureLoop = async (activeReader: ReadableStreamDefaultReader<FrameLike>) => {
+    if (firstDirectFrame) {
+      const f = firstDirectFrame;
+      firstDirectFrame = null;
+      encodeOneFrame(f, f.displayWidth || f.codedWidth || frameWidth, f.displayHeight || f.codedHeight || frameHeight);
+    }
+    while (!stopped) {
+      try {
+        const { value, done } = await activeReader.read();
+        if (done || !value) break;
+        if (stopped) { value.close(); break; }
+        encodeOneFrame(value, value.displayWidth || value.codedWidth || frameWidth, value.displayHeight || value.codedHeight || frameHeight);
+      } catch {
+        break;
+      }
+    }
+  };
+
   const drawAndEncode = (timestamp: number) => {
-    if (stopped) return;
+    if (stopped || !video) return;
     const now = performance.now();
     if (!paused && now - lastVideoTime >= frameIntervalMs && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && (encoder.encodeQueueSize ?? 0) < MAX_ENCODER_QUEUE) {
       lastVideoTime = now;
       try {
-        context.drawImage(video, 0, 0, frameWidth, frameHeight);
         const timestampUs = Math.round(now * 1_000);
-        const frame = new Frame(canvas, { timestamp: timestampUs });
+        let frameSource: CanvasImageSource = video;
+        if (video.videoWidth !== frameWidth || video.videoHeight !== frameHeight) {
+          const ctx = getCanvasContext();
+          if (ctx && canvas) {
+            ctx.drawImage(video, 0, 0, frameWidth, frameHeight);
+            frameSource = canvas;
+          }
+        }
+        const frame = new Frame(frameSource, { timestamp: timestampUs });
         const keyFrame = forceKeyFrame || frameCount === 0 || frameCount % Math.max(settings.fps * 2, 1) === 0;
         try {
           encoder.encode(frame, { keyFrame });
@@ -272,34 +511,109 @@ export async function startCapture(settings: StreamSettings, receiverCodecs: rea
 
   if (audioTrack) {
     try {
-      audioContext = new AudioContext({ sampleRate: 48_000 });
-      audioSource = audioContext.createMediaStreamSource(new MediaStream([audioTrack]));
-      audioProcessor = audioContext.createScriptProcessor(2048, 2, 2);
-      audioProcessor.onaudioprocess = (event) => {
-        const output = event.outputBuffer;
-        for (let channel = 0; channel < output.numberOfChannels; channel++) output.getChannelData(channel).fill(0);
-        if (!mediaReady || stopped || paused || pendingAudio >= 3) return;
-        const left = event.inputBuffer.getChannelData(0);
-        const right = event.inputBuffer.numberOfChannels > 1 ? event.inputBuffer.getChannelData(1) : left;
-        const pcm = new Uint8Array(left.length * 4);
-        const view = new DataView(pcm.buffer);
-        for (let index = 0; index < left.length; index++) {
-          const l = Math.max(-1, Math.min(1, left[index]));
-          const r = Math.max(-1, Math.min(1, right[index]));
-          view.setInt16(index * 4, Math.round(l * (l < 0 ? 32768 : 32767)), true);
-          view.setInt16(index * 4 + 2, Math.round(r * (r < 0 ? 32768 : 32767)), true);
+      const AudioEnc = (globalThis as unknown as { AudioEncoder?: AudioEncoderConstructorLike }).AudioEncoder;
+      const AudioDataCtor = (globalThis as unknown as { AudioData?: AudioDataConstructorLike }).AudioData;
+      const preferredAudio = audioCodecCandidates(settings.audioCodec, receiverAudioCodecs);
+      if (preferredAudio[0] === "opus" && AudioEnc && AudioDataCtor) {
+        const opusConfig: AudioEncoderConfigLike = {
+          codec: "opus",
+          sampleRate: AUDIO_SAMPLE_RATE,
+          numberOfChannels: AUDIO_CHANNELS,
+          bitrate: OPUS_BITRATE,
+          opus: { frameDuration: 20_000, signal: "auto" },
+        };
+        try {
+          if ((await AudioEnc.isConfigSupported(opusConfig)).supported) {
+            audioEncoder = new AudioEnc({
+              output: (chunk) => {
+                const bytes = new Uint8Array(chunk.byteLength);
+                chunk.copyTo(bytes);
+                void send(MESSAGE.AUDIO, 0, Math.max(0, Math.round(chunk.timestamp)), bytes, "audio");
+              },
+              error: (error) => { console.warn("LanCast Opus encoder error", error); },
+            });
+            audioEncoder.configure(opusConfig);
+            selectedAudioCodec = "opus";
+          }
+        } catch {
+          audioEncoder = null;
+          selectedAudioCodec = "pcm_s16le";
         }
-        void send(MESSAGE.AUDIO, 0, Math.round(performance.now() * 1_000), pcm, "audio");
+      }
+
+      const handlePlanarAudio = (planar: Float32Array, frames: number) => {
+        if (!mediaReady || stopped || paused || pendingAudio >= 4) return;
+        const timestampUs = Math.round(performance.now() * 1_000);
+        if (selectedAudioCodec === "opus" && audioEncoder && audioEncoder.state === "configured" && AudioDataCtor) {
+          if ((audioEncoder.encodeQueueSize ?? 0) >= 6) return;
+          const data = new AudioDataCtor({
+            format: "f32-planar",
+            sampleRate: AUDIO_SAMPLE_RATE,
+            numberOfFrames: frames,
+            numberOfChannels: AUDIO_CHANNELS,
+            timestamp: timestampUs,
+            data: planar,
+          });
+          try { audioEncoder.encode(data); } finally { data.close(); }
+        } else {
+          void send(MESSAGE.AUDIO, 0, timestampUs, planarFloatToPcm16(planar, frames), "audio");
+        }
       };
-      audioSource.connect(audioProcessor);
-      audioProcessor.connect(audioContext.destination);
+
+      audioContext = new AudioContext({ sampleRate: AUDIO_SAMPLE_RATE, latencyHint: "interactive" });
+      audioSource = audioContext.createMediaStreamSource(new MediaStream([audioTrack]));
+      let workletReady = false;
+      if (audioContext.audioWorklet) {
+        const blobUrl = URL.createObjectURL(new Blob([PCM_WORKLET_SOURCE], { type: "application/javascript" }));
+        try {
+          await audioContext.audioWorklet.addModule(blobUrl);
+          audioWorkletNode = new AudioWorkletNode(audioContext, "lancast-audio-worklet", {
+            numberOfInputs: 1,
+            numberOfOutputs: 0,
+            channelCount: AUDIO_CHANNELS,
+          });
+          audioWorkletNode.port.onmessage = (event: MessageEvent<Float32Array>) => {
+            const planar = event.data;
+            if (planar instanceof Float32Array && planar.length >= AUDIO_CHANNELS) {
+              handlePlanarAudio(planar, planar.length / AUDIO_CHANNELS);
+            }
+          };
+          audioSource.connect(audioWorkletNode);
+          workletReady = true;
+        } catch {
+          audioWorkletNode?.disconnect();
+          audioWorkletNode = null;
+        } finally {
+          URL.revokeObjectURL(blobUrl);
+        }
+      }
+      if (!workletReady) {
+        audioProcessor = audioContext.createScriptProcessor(2048, AUDIO_CHANNELS, AUDIO_CHANNELS);
+        audioProcessor.onaudioprocess = (event) => {
+          const output = event.outputBuffer;
+          for (let channel = 0; channel < output.numberOfChannels; channel++) output.getChannelData(channel).fill(0);
+          const left = event.inputBuffer.getChannelData(0);
+          const right = event.inputBuffer.numberOfChannels > 1 ? event.inputBuffer.getChannelData(1) : left;
+          const planar = new Float32Array(left.length * 2);
+          planar.set(left, 0);
+          planar.set(right, left.length);
+          handlePlanarAudio(planar, left.length);
+        };
+        audioSource.connect(audioProcessor);
+        audioProcessor.connect(audioContext.destination);
+      }
       await audioContext.resume();
       audioAvailable = true;
     } catch (error) {
       console.warn("System loopback audio could not be started", error);
+      try { audioEncoder?.close(); } catch { /* Ignore */ }
+      audioEncoder = null;
+      selectedAudioCodec = "pcm_s16le";
+      audioWorkletNode?.disconnect();
+      audioWorkletNode = null;
       audioProcessor?.disconnect();
-      audioSource?.disconnect();
       audioProcessor = null;
+      audioSource?.disconnect();
       audioSource = null;
       if (audioContext && audioContext.state !== "closed") await audioContext.close().catch(() => undefined);
       audioContext = null;
@@ -310,11 +624,11 @@ export async function startCapture(settings: StreamSettings, receiverCodecs: rea
     width: frameWidth,
     height: frameHeight,
     videoCodec: selectedCodec,
-    audioCodec: "pcm_s16le",
-    audioSampleRate: 48_000,
-    audioChannels: 2,
+    audioCodec: audioAvailable ? selectedAudioCodec : "pcm_s16le",
+    audioSampleRate: AUDIO_SAMPLE_RATE,
+    audioChannels: AUDIO_CHANNELS,
     fps: settings.fps,
-    bitrateMbps: Math.min(15, Math.max(2, Math.round(activeConfig.bitrate / 100_000) / 10)),
+    bitrateMbps: Math.min(50, Math.max(2, Math.round(activeConfig.bitrate / 100_000) / 10)),
     systemAudio: audioAvailable,
   }));
   try {
@@ -333,13 +647,20 @@ export async function startCapture(settings: StreamSettings, receiverCodecs: rea
     void stopInternal().finally(() => { void window.lancast.cast.disconnect(); });
   };
   videoTrack.addEventListener("ended", handleCaptureEnded, { once: true });
-  const callbackVideo = video as HTMLVideoElement & { requestVideoFrameCallback?: (callback: (time: number) => void) => number };
-  if (callbackVideo.requestVideoFrameCallback) frameCallbackHandle = callbackVideo.requestVideoFrameCallback(drawAndEncode);
-  else nextFrameHandle = requestAnimationFrame(drawAndEncode);
+
+  if (capturePipeline === "direct" && reader) {
+    void runDirectCaptureLoop(reader);
+  } else if (video) {
+    const callbackVideo = video as HTMLVideoElement & { requestVideoFrameCallback?: (callback: (time: number) => void) => number };
+    if (callbackVideo.requestVideoFrameCallback) frameCallbackHandle = callbackVideo.requestVideoFrameCallback(drawAndEncode);
+    else nextFrameHandle = requestAnimationFrame(drawAndEncode);
+  }
 
   return {
     audioAvailable,
     codec: selectedCodec,
+    audioCodec: selectedAudioCodec,
+    capturePipeline,
     get bitrateMbps() { return activeConfig.bitrate / 1_000_000; },
     get paused() { return paused; },
     setBitrate: (mbps: number) => {
@@ -353,11 +674,16 @@ export async function startCapture(settings: StreamSettings, receiverCodecs: rea
       } catch (error) { console.warn("LanCast could not change the encoder bitrate", error); }
     },
     requestKeyFrame: () => { forceKeyFrame = true; },
-    pause: () => { paused = true; },
-    resume: () => {
+    pause: (notifyReceiver = false) => {
+      if (paused) return;
+      paused = true;
+      if (notifyReceiver) sendControlAction("pause");
+    },
+    resume: (notifyReceiver = false) => {
       if (!paused) return;
       paused = false;
       forceKeyFrame = true;
+      if (notifyReceiver) sendControlAction("resume");
     },
     resync: async () => {
       if (stopped) return;
@@ -370,9 +696,9 @@ export async function startCapture(settings: StreamSettings, receiverCodecs: rea
       droppedFrames = 0;
       return stats;
     },
-    stop: async () => {
+    stop: async (disconnect = true) => {
       await stopInternal();
-      await window.lancast.cast.disconnect();
+      if (disconnect) await window.lancast.cast.disconnect();
     },
   };
 }

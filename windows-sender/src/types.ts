@@ -1,6 +1,10 @@
 export type SourceKind = "screen" | "window";
-export type VideoCodecName = "h264" | "h265";
+export type VideoCodecName = "h264" | "h265" | "av1";
 export type CodecPreference = "auto" | VideoCodecName;
+export type AudioCodecName = "opus" | "pcm_s16le";
+export type AudioCodecPreference = "auto" | AudioCodecName;
+export type CaptureResolution = 540 | 720 | 1080 | 1440 | 2160;
+export type CaptureFps = 30 | 60 | 120;
 export type RemoteAction = "pause" | "resume" | "quality-up" | "quality-down" | "keyframe";
 
 export interface CaptureSource { id: string; name: string; kind: SourceKind }
@@ -9,14 +13,15 @@ export interface AdbDevice { serial: string; state: string; details: string }
 export interface TrustedReceiver { receiverId: string; name: string; pairedAt: number }
 
 export interface StreamSettings {
-  resolution: 1080 | 720 | 540;
-  fps: 30 | 60;
+  resolution: CaptureResolution;
+  fps: CaptureFps;
   /** Upper bound in Mbps. With adaptive quality on, the live bitrate moves below this. */
   bitrateMbps: number;
   lowLatency: boolean;
   systemAudio: boolean;
   adaptive: boolean;
   codec: CodecPreference;
+  audioCodec: AudioCodecPreference;
 }
 
 export interface CastStatus {
@@ -33,6 +38,7 @@ export interface CastStatus {
   receiverName: string | null;
   trusted: boolean;
   codecs: VideoCodecName[];
+  audioCodecs: AudioCodecName[];
 }
 
 export interface ConnectRequest {
@@ -47,7 +53,18 @@ export interface PairResult {
   receiverName: string;
   trusted: boolean;
   codecs: VideoCodecName[];
+  audioCodecs: AudioCodecName[];
 }
+
+export interface UpdateCheckResult {
+  currentVersion: string;
+  latestVersion: string | null;
+  updateAvailable: boolean;
+  releaseUrl: string;
+  message: string;
+}
+
+export type TrayCommand = "toggle-pause" | "stop-casting";
 
 export interface LanCastApi {
   sources: {
@@ -60,6 +77,8 @@ export interface LanCastApi {
     disconnect(): Promise<void>;
     onStatus(callback: (status: CastStatus) => void): () => void;
     onControl(callback: (action: RemoteAction) => void): () => void;
+    reportState(state: { casting: boolean; paused: boolean }): Promise<void>;
+    onTrayCommand(callback: (command: TrayCommand) => void): () => void;
   };
   trust: {
     list(): Promise<TrustedReceiver[]>;
@@ -81,6 +100,8 @@ export interface LanCastApi {
   };
   system: {
     openDisplaySettings(): Promise<void>;
+    checkForUpdates(): Promise<UpdateCheckResult>;
+    openExternal(url: string): Promise<void>;
   };
 }
 

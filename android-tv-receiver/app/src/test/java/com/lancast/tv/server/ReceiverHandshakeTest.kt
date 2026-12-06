@@ -91,4 +91,12 @@ class ReceiverHandshakeTest {
         val (result, _) = runBoth(handshake) { sender(it, "sender-test-0003", Spake2.AuthMode.TOKEN, ByteArray(32), false) }
         assertTrue(result.second!!.contains("does not trust"))
     }
+
+    @Test fun opusHeadIsValidRfc7845Header() {
+        val head = com.lancast.tv.decoder.AudioStreamPlayer.buildOpusHead()
+        assertEquals(19, head.size)
+        assertEquals("OpusHead", String(head, 0, 8, Charsets.US_ASCII))
+        assertEquals(1, head[8].toInt())
+        assertEquals(2, head[9].toInt())
+    }
 }

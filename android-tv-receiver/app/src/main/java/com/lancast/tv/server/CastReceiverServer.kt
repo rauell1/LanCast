@@ -24,8 +24,9 @@ class CastReceiverServer(
     private val pinManager: PairingPinManager,
     private val trustStore: TrustedSenderStore,
     private val receiverId: String,
-    private val receiverName: String,
+    private val receiverNameProvider: () -> String,
     private val codecs: List<String>,
+    private val audioCodecs: List<String> = listOf("pcm_s16le"),
     private val onStatus: (String) -> Unit,
     /** connected, sender name, and whether the sender said goodbye (false means the link dropped). */
     private val onConnection: (Boolean, String?, Boolean) -> Unit,
@@ -34,7 +35,8 @@ class CastReceiverServer(
     private val onVideo: (ByteArray, Long, Boolean) -> Unit,
     private val onAudio: (ByteArray, Long) -> Unit,
     private val onStats: (Double, Double) -> Unit,
-    private val onLatency: (Double) -> Unit
+    private val onLatency: (Double) -> Unit,
+    private val onRemoteControl: (String) -> Unit = {}
 ) {
     private val running = AtomicBoolean(false)
     @Volatile private var serverSocket: ServerSocket? = null
@@ -124,6 +126,7 @@ class CastReceiverServer(
                 try {
                     socket.tcpNoDelay = true
                     socket.keepAlive = true
+                    try { socket.receiveBufferSize = 2 * 1024 * 1024 } catch (_: Exception) { }
                     socket.soTimeout = PAIRING_TIMEOUT_MS
                     val outcome = handleClient(socket) { paired = true }
                     graceful = outcome
@@ -164,7 +167,7 @@ class CastReceiverServer(
         val output = DataOutputStream(socket.getOutputStream())
         val remote = socket.inetAddress?.hostAddress
         onStatus("Pairing request from ${remote ?: "local device"}")
-        val session = ReceiverHandshake(pinManager, trustStore, receiverId, receiverName, codecs).run(input, output)
+        val session = ReceiverHandshake(pinManager, trustStore, receiverId, receiverNameProvider(), codecs, audioCodecs).run(input, output)
         if (session.trusted) onTrustChanged()
         socket.soTimeout = 0
         onPaired()
@@ -192,6 +195,7 @@ class CastReceiverServer(
         var frames = 0
         var bytes = 0L
         var configured = false
+        var activeAudioCodec = "pcm_s16le"
         var startedAt = System.nanoTime()
         try {
             while (running.get() && !socket.isClosed) {
@@ -206,13 +210,15 @@ class CastReceiverServer(
                         val fps = config.optInt("fps", 0)
                         val bitrateMbps = config.optDouble("bitrateMbps", Double.NaN)
                         if (width !in 64..4096 || height !in 64..4096 || width % 2 != 0 || height % 2 != 0) throw IOException("Invalid stream dimensions")
-                        if ((fps != 30 && fps != 60) || !bitrateMbps.isFinite() || bitrateMbps !in 2.0..15.0) throw IOException("Invalid stream quality settings")
+                        if ((fps != 30 && fps != 60 && fps != 120) || !bitrateMbps.isFinite() || bitrateMbps !in 2.0..50.0) throw IOException("Invalid stream quality settings")
                         val codec = config.optString("videoCodec")
                         if (codec !in codecs) throw IOException("Sender codec $codec is not supported by this TV")
-                        if (config.optString("audioCodec", "pcm_s16le") != "pcm_s16le" ||
+                        val audioCodec = config.optString("audioCodec", "pcm_s16le")
+                        if (audioCodec !in audioCodecs ||
                             config.optInt("audioSampleRate", 48_000) != 48_000 || config.optInt("audioChannels", 2) != 2) {
-                            throw IOException("Unsupported audio format; expected PCM16 stereo at 48 kHz")
+                            throw IOException("Unsupported audio format $audioCodec; expected ${audioCodecs.joinToString("/")} stereo at 48 kHz")
                         }
+                        activeAudioCodec = audioCodec
                         configured = true
                         onConfig(config)
                     }
@@ -223,8 +229,9 @@ class CastReceiverServer(
                         bytes += packet.payload.size
                     }
                     CastProtocol.Type.AUDIO -> {
-                        if (packet.flags != 0 || !configured || packet.payload.isEmpty() || packet.payload.size > MAX_AUDIO_PACKET || packet.payload.size % PCM_BYTES_PER_SAMPLE_FRAME != 0) {
-                            throw IOException("Invalid PCM audio packet")
+                        val misalignedPcm = activeAudioCodec == "pcm_s16le" && packet.payload.size % PCM_BYTES_PER_SAMPLE_FRAME != 0
+                        if (packet.flags != 0 || !configured || packet.payload.isEmpty() || packet.payload.size > MAX_AUDIO_PACKET || misalignedPcm) {
+                            throw IOException("Invalid audio packet")
                         }
                         onAudio(packet.payload, packet.timestampUs)
                         bytes += packet.payload.size
@@ -242,6 +249,11 @@ class CastReceiverServer(
                                 onLatency(roundTripNs / 2_000_000.0)
                             }
                         }
+                    }
+                    CastProtocol.Type.CONTROL -> {
+                        if (packet.flags != 0 || packet.payload.isEmpty() || packet.payload.size > MAX_CONFIG_PACKET) throw IOException("Invalid CONTROL packet")
+                        val action = JSONObject(String(packet.payload, Charsets.UTF_8)).optString("action")
+                        if (action == "pause" || action == "resume") onRemoteControl(action)
                     }
                     CastProtocol.Type.DISCONNECT -> {
                         if (packet.flags != 0 || packet.payload.isNotEmpty()) throw IOException("Invalid DISCONNECT packet")

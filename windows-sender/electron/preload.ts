@@ -1,5 +1,16 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { AdbDevice, CaptureSource, CastStatus, LanCastApi, PairResult, ReceiverDevice, RemoteAction, TrustedReceiver } from "../src/types";
+import type {
+  AdbDevice,
+  CaptureSource,
+  CastStatus,
+  LanCastApi,
+  PairResult,
+  ReceiverDevice,
+  RemoteAction,
+  TrayCommand,
+  TrustedReceiver,
+  UpdateCheckResult,
+} from "../src/types";
 
 const api: LanCastApi = {
   sources: {
@@ -19,6 +30,12 @@ const api: LanCastApi = {
       const listener = (_event: Electron.IpcRendererEvent, value: RemoteAction) => callback(value);
       ipcRenderer.on("cast:control", listener);
       return () => ipcRenderer.removeListener("cast:control", listener);
+    },
+    reportState: (state) => ipcRenderer.invoke("cast:reportState", state) as Promise<void>,
+    onTrayCommand: (callback) => {
+      const listener = (_event: Electron.IpcRendererEvent, value: TrayCommand) => callback(value);
+      ipcRenderer.on("tray:command", listener);
+      return () => ipcRenderer.removeListener("tray:command", listener);
     },
   },
   trust: {
@@ -45,6 +62,8 @@ const api: LanCastApi = {
   },
   system: {
     openDisplaySettings: () => ipcRenderer.invoke("system:displaySettings") as Promise<void>,
+    checkForUpdates: () => ipcRenderer.invoke("system:checkForUpdates") as Promise<UpdateCheckResult>,
+    openExternal: (url) => ipcRenderer.invoke("system:openExternal", url) as Promise<void>,
   },
 };
 

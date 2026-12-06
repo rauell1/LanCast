@@ -1,6 +1,6 @@
 {
   "name": "lancast-windows",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Local Wi-Fi screen and audio casting sender for LanCast TV",
   "license": "MIT",
   "author": "LanCast contributors",
@@ -11,6 +11,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p electron/tsconfig.json --noEmit",
     "test": "vitest run",
     "dist:win": "npm run build && electron-builder --win portable nsis",
+    "dist:mac": "npm run build && electron-builder --mac dmg zip",
+    "dist:linux": "npm run build && electron-builder --linux AppImage deb",
     "package:win": "npm run dist:win"
   },
   "dependencies": {
@@ -62,6 +64,16 @@
     },
     "portable": {
       "artifactName": "LanCast-Windows-Portable-${version}.${ext}"
+    },
+    "mac": {
+      "category": "public.app-category.utilities",
+      "target": ["dmg", "zip"],
+      "artifactName": "LanCast-macOS-${arch}-${version}.${ext}"
+    },
+    "linux": {
+      "category": "Utility",
+      "target": ["AppImage", "deb"],
+      "artifactName": "LanCast-Linux-${arch}-${version}.${ext}"
     }
   }
 }
