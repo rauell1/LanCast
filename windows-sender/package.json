@@ -1,13 +1,13 @@
 {
   "name": "lancast-windows",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "description": "Local Wi-Fi screen and audio casting sender for LanCast TV",
   "license": "MIT",
   "author": "LanCast contributors",
   "main": "dist-electron/electron/main.js",
   "scripts": {
     "dev": "concurrently -k \"vite --host 0.0.0.0\" \"tsc -p electron/tsconfig.json --watch\" \"wait-on http://127.0.0.1:5173 dist-electron/electron/main.js && electron .\"",
-    "build": "tsc -p electron/tsconfig.json && vite build",
+    "build": "node scripts/generate-icons.mjs && tsc -p electron/tsconfig.json && vite build",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p electron/tsconfig.json --noEmit",
     "test": "vitest run",
     "dist:win": "npm run build && electron-builder --win portable nsis",
@@ -46,9 +46,12 @@
     "files": [
       "dist/**/*",
       "dist-electron/**/*",
+      "build/icon.png",
+      "build/icon.ico",
       "package.json"
     ],
     "win": {
+      "icon": "build/icon.ico",
       "target": [
         "portable",
         "nsis"
@@ -60,17 +63,22 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerHeaderIcon": "build/icon.ico",
       "artifactName": "LanCast-Windows-Setup-${version}.${ext}"
     },
     "portable": {
       "artifactName": "LanCast-Windows-Portable-${version}.${ext}"
     },
     "mac": {
+      "icon": "build/icon.png",
       "category": "public.app-category.utilities",
       "target": ["dmg", "zip"],
       "artifactName": "LanCast-macOS-${arch}-${version}.${ext}"
     },
     "linux": {
+      "icon": "build/icon.png",
       "category": "Utility",
       "target": ["AppImage", "deb"],
       "artifactName": "LanCast-Linux-${arch}-${version}.${ext}"

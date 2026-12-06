@@ -2,6 +2,11 @@
 
 All notable changes to LanCast are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.2.3]
+
+### Improved
+- **Unified LanCast app icons:** Added multi-resolution Windows `.ico` / `.png` app, taskbar, tray, and installer icons (replacing the default Electron atom icon) and matched the Android TV launcher icon and banner to the same LanCast logo.
+
 ## [1.2.2]
 
 ### Improved

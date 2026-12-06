@@ -58,6 +58,14 @@ function publishStatus(status: CastStatus): void {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("cast:status", status);
 }
 
+function loadAppIcon(): Electron.NativeImage {
+  const iconPath = path.join(__dirname, "../../build/icon.png");
+  const fromFile = nativeImage.createFromPath(iconPath);
+  if (!fromFile.isEmpty()) return fromFile;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 36 36"><rect x="2" y="2" width="32" height="32" rx="10" fill="#6d7cff"/><path d="M15 10v16l12-8z" fill="#fff"/></svg>`;
+  return nativeImage.createFromBuffer(Buffer.from(svg));
+}
+
 function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1180,
@@ -66,6 +74,7 @@ function createWindow(): void {
     minHeight: 680,
     backgroundColor: "#0a0b10",
     title: "LanCast",
+    icon: loadAppIcon(),
     show: false,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
@@ -91,8 +100,7 @@ function createWindow(): void {
 
 function createTray(): void {
   try {
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><rect x="2" y="2" width="28" height="28" rx="8" fill="#6d7cff"/><path d="M13 9v14l11-7z" fill="#fff"/></svg>`;
-    const icon = nativeImage.createFromBuffer(Buffer.from(svg));
+    const icon = loadAppIcon().resize({ width: 32, height: 32 });
     tray = new Tray(icon);
     refreshTrayMenu();
     tray.on("double-click", () => { mainWindow?.show(); mainWindow?.focus(); });
