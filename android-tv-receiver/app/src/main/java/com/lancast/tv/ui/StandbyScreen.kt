@@ -39,6 +39,7 @@ fun StandbyScreen(
     pairingPin: String,
     status: String,
     updateStatus: String,
+    availableUpdateVersion: String? = null,
     trustedSenders: List<TrustedSender>,
     onRenameDevice: (String) -> Unit,
     onCheckUpdate: () -> Unit,
@@ -139,7 +140,9 @@ fun StandbyScreen(
             }
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = onCheckUpdate) { Text("Check for TV app update") }
+                Button(onClick = onCheckUpdate) {
+                    Text(if (availableUpdateVersion != null) "Install v$availableUpdateVersion update" else "Check for TV app update")
+                }
                 if (trustedSenders.size > 1) OutlinedButton(onClick = onForgetTrusted) { Text("Forget all") }
             }
             if (updateStatus.isNotBlank()) {

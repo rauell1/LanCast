@@ -111,6 +111,9 @@ export default function App() {
   const [notice, setNotice] = useState("");
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [audioLevel, setAudioLevel] = useState(0);
+  const [audioActive, setAudioActive] = useState(false);
   const [trusted, setTrusted] = useState<TrustedReceiver[]>([]);
   const [remember, setRemember] = useState(true);
   const [liveBitrate, setLiveBitrate] = useState<number | null>(null);
@@ -188,6 +191,7 @@ export default function App() {
       setLiveBitrate(stream.bitrateMbps);
       setActiveCodec(codecLabel(stream.codec));
       setActiveAudioCodec(stream.audioAvailable ? audioCodecLabel(stream.audioCodec) : "Video only");
+      setAudioActive(stream.audioAvailable);
       setActivePipeline(stream.capturePipeline === "direct" ? "Direct GPU TrackProcessor" : "Video fallback");
       setPaused(stream.paused);
     } catch (error) {
@@ -205,6 +209,8 @@ export default function App() {
     setLiveBitrate(null);
     setActiveCodec(null);
     setActiveAudioCodec(null);
+    setAudioActive(false);
+    setAudioLevel(0);
     setActivePipeline(null);
     setTelemetry([]);
     setPaused(false);
@@ -271,6 +277,8 @@ export default function App() {
         setLiveBitrate(null);
         setActiveCodec(null);
         setActiveAudioCodec(null);
+        setAudioActive(false);
+        setAudioLevel(0);
         setActivePipeline(null);
         setTelemetry([]);
         setPaused(false);
@@ -294,8 +302,21 @@ export default function App() {
     void refreshSources();
     void refreshAdb();
     void refreshTrusted();
+    // Silently check GitHub Releases on startup so updates surface automatically.
+    void window.lancast.system.checkForUpdates()
+      .then((result) => { if (result.updateAvailable) setUpdateResult(result); })
+      .catch(() => undefined);
     return () => { stopStatus(); stopDiscovery(); stopControl(); stopTray(); };
   }, [refreshSources, refreshAdb, refreshTrusted, handleRemote, togglePause, stopCasting]);
+
+  // Smooth live audio meter while casting.
+  useEffect(() => {
+    if (!casting || !audioActive) { setAudioLevel(0); return; }
+    const timer = window.setInterval(() => {
+      setAudioLevel(captureRef.current?.audioLevel ?? 0);
+    }, 120);
+    return () => window.clearInterval(timer);
+  }, [casting, audioActive]);
 
   // Adaptive quality: sample the link once a second and steer the encoder bitrate.
   useEffect(() => {
@@ -424,6 +445,23 @@ export default function App() {
     }
   };
 
+  const installUpdate = async () => {
+    if (!updateResult?.downloadUrl) {
+      if (updateResult?.releaseUrl) await window.lancast.system.openExternal(updateResult.releaseUrl);
+      return;
+    }
+    setInstallingUpdate(true);
+    setNotice("Downloading update from GitHub Releases…");
+    try {
+      const message = await window.lancast.system.installUpdate(updateResult.downloadUrl, updateResult.assetName);
+      setNotice(message);
+    } catch (error) {
+      setNotice(`Automatic install failed: ${messageOf(error)}`);
+    } finally {
+      setInstallingUpdate(false);
+    }
+  };
+
   const beginCasting = async () => {
     if (!selectedSourceId) { setNotice("Select a display or application window first."); return; }
     if (!captureReady) { setNotice("Capture is still preparing. Wait a moment and try again."); return; }
@@ -435,6 +473,7 @@ export default function App() {
       setLiveBitrate(stream.bitrateMbps);
       setActiveCodec(codecLabel(stream.codec));
       setActiveAudioCodec(stream.audioAvailable ? audioCodecLabel(stream.audioCodec) : "Video only");
+      setAudioActive(stream.audioAvailable);
       setActivePipeline(stream.capturePipeline === "direct" ? "Direct GPU TrackProcessor" : "Video fallback");
       setTelemetry([]);
       setPaused(false);
@@ -468,11 +507,15 @@ export default function App() {
       </header>
 
       {updateResult?.updateAvailable && (
-        <div className="notice" role="status">
-          <span>↑</span>
-          {updateResult.message}
-          <button className="text-button" onClick={() => void window.lancast.system.openExternal(updateResult.releaseUrl)}>Download release</button>
-          <button aria-label="Dismiss update notice" onClick={() => setUpdateResult(null)}>×</button>
+        <div className="update-banner" role="status">
+          <span><strong>Update available:</strong> {updateResult.message}</span>
+          <div className="update-banner-actions">
+            <button className="button button-primary small-button" onClick={() => void installUpdate()} disabled={installingUpdate}>
+              {installingUpdate ? "Downloading…" : updateResult.downloadUrl ? "Download & Install" : "Open Release"}
+            </button>
+            <button className="button button-quiet small-button" onClick={() => void window.lancast.system.openExternal(updateResult.releaseUrl)}>Release notes</button>
+            <button className="text-button" aria-label="Dismiss update notice" onClick={() => setUpdateResult(null)}>Dismiss</button>
+          </div>
         </div>
       )}
 
@@ -518,6 +561,8 @@ export default function App() {
             isPaired={status.paired}
             captureReady={captureReady}
             isCasting={casting}
+            audioLevel={audioLevel}
+            audioActive={audioActive}
             onStart={() => void beginCasting()}
             onStop={() => void stopCasting()}
             onRefresh={() => void refreshSources()}

@@ -15,6 +15,20 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 class TvGitHubUpdater {
+    /** Lightweight background check for startup; returns the newer version string if an update is published. */
+    suspend fun checkAvailableVersion(): String? = withContext(Dispatchers.IO) {
+        try {
+            val repository = BuildConfig.GITHUB_REPOSITORY
+            val release = requestJson("https://api.github.com/repos/$repository/releases/latest")
+            val latestVersion = release.optString("tag_name").removePrefix("v").trim()
+            if (latestVersion.isBlank()) return@withContext null
+            val cmp = compareVersions(latestVersion, BuildConfig.VERSION_NAME)
+            if (cmp > 0 || (cmp == 0 && BuildConfig.DEBUG)) latestVersion else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     suspend fun checkAndInstall(activity: Activity, onProgress: (String) -> Unit = {}): String {
         return try {
             onProgress("Checking GitHub Releases…")

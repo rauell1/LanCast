@@ -17,6 +17,12 @@ describe("GitHub release updater", () => {
       json: async () => ({
         tag_name: "v1.3.0",
         html_url: "https://github.com/rauell1/LanCast/releases/tag/v1.3.0",
+        assets: [
+          {
+            name: "LanCast-Windows-Setup-1.3.0.exe",
+            browser_download_url: "https://github.com/rauell1/LanCast/releases/download/v1.3.0/LanCast-Windows-Setup-1.3.0.exe",
+          },
+        ],
       }),
     })) as unknown as typeof fetch;
 
@@ -24,5 +30,7 @@ describe("GitHub release updater", () => {
     expect(result.updateAvailable).toBe(true);
     expect(result.latestVersion).toBe("1.3.0");
     expect(result.releaseUrl).toBe("https://github.com/rauell1/LanCast/releases/tag/v1.3.0");
+    expect(result.assetName).toBe("LanCast-Windows-Setup-1.3.0.exe");
+    expect(result.downloadUrl).toBe("https://github.com/rauell1/LanCast/releases/download/v1.3.0/LanCast-Windows-Setup-1.3.0.exe");
   });
 });

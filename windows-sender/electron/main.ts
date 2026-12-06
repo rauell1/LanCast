@@ -5,7 +5,7 @@ import { ReceiverDiscovery } from "./discovery";
 import { CaptureSourceController } from "./encoder";
 import { forwardReceiverPort, installReceiverApk, launchReceiver, listAdbDevices, removeReceiverForward } from "./adbBridge";
 import { TrustStore } from "./trustStore";
-import { checkGitHubRelease } from "./updater";
+import { checkGitHubRelease, downloadReleaseAsset } from "./updater";
 import type { CastStatus, TrayCommand } from "../src/types";
 
 let mainWindow: BrowserWindow | null = null;
@@ -172,6 +172,13 @@ function registerIpc(): void {
     else if (process.platform === "darwin") await shell.openExternal("x-apple.systempreferences:com.apple.Displays-Settings.extension");
   });
   ipcMain.handle("system:checkForUpdates", async () => checkGitHubRelease(app.getVersion()));
+  ipcMain.handle("system:installUpdate", async (_event, downloadUrl: unknown, assetName: unknown) => {
+    if (typeof downloadUrl !== "string") throw new Error("Invalid update download URL.");
+    const filePath = await downloadReleaseAsset(downloadUrl, typeof assetName === "string" ? assetName : null);
+    const launchError = await shell.openPath(filePath);
+    if (launchError) throw new Error(`Could not launch update installer: ${launchError}`);
+    return `Downloaded and launched ${path.basename(filePath)}.`;
+  });
   ipcMain.handle("system:openExternal", async (_event, url: unknown) => {
     if (typeof url === "string" && url.startsWith("https://github.com/rauell1/LanCast/")) {
       await shell.openExternal(url);

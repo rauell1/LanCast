@@ -47,6 +47,7 @@ private data class ReceiverUiState(
     val pin: String = "----",
     val status: String = "Starting LanCast receiver…",
     val updateStatus: String = "",
+    val availableUpdateVersion: String? = null,
     val width: Int = 0,
     val height: Int = 0,
     val fps: Double = 0.0,
@@ -194,6 +195,16 @@ class MainActivity : ComponentActivity() {
         }
         receiver.start()
         broadcaster.start()
+        // Silently check GitHub Releases on startup so TV updates are surfaced automatically over Wi-Fi.
+        lifecycleScope.launch {
+            val newer = TvGitHubUpdater().checkAvailableVersion()
+            if (newer != null) {
+                uiState = uiState.copy(
+                    availableUpdateVersion = newer,
+                    updateStatus = "Update v$newer is ready over Wi-Fi. Select Install update below."
+                )
+            }
+        }
 
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
@@ -235,6 +246,7 @@ class MainActivity : ComponentActivity() {
                         pairingPin = uiState.pin,
                         status = uiState.status,
                         updateStatus = uiState.updateStatus,
+                        availableUpdateVersion = uiState.availableUpdateVersion,
                         trustedSenders = uiState.trustedSenders,
                         onRenameDevice = { newName ->
                             val saved = PreferencesTrustedSenderStore.setReceiverName(this@MainActivity, newName)

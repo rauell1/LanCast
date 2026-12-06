@@ -139,6 +139,8 @@ export interface CaptureSession {
   capturePipeline: "direct" | "video";
   readonly bitrateMbps: number;
   readonly paused: boolean;
+  /** Instantaneous normalized RMS audio level (0..1) while transmitting audio. */
+  readonly audioLevel: number;
   /** Changes the live encoder bitrate without restarting capture. */
   setBitrate(mbps: number): void;
   requestKeyFrame(): void;
@@ -337,6 +339,7 @@ export async function startCapture(
   let audioSource: MediaStreamAudioSourceNode | null = null;
   let audioEncoder: AudioEncoderLike | null = null;
   let audioAvailable = false;
+  let audioLevel = 0;
   let selectedAudioCodec: AudioCodecName = "pcm_s16le";
   let mediaReady = false;
   let encoder: EncoderLike;
@@ -542,7 +545,20 @@ export async function startCapture(
       }
 
       const handlePlanarAudio = (planar: Float32Array, frames: number) => {
-        if (!mediaReady || stopped || paused || pendingAudio >= 4) return;
+        if (!mediaReady || stopped || paused || pendingAudio >= 4) {
+          audioLevel = 0;
+          return;
+        }
+        let sumSq = 0;
+        const step = Math.max(1, Math.floor(frames / 64));
+        let samples = 0;
+        for (let i = 0; i < frames; i += step) {
+          const v = (planar[i] + planar[frames + i]) * 0.5;
+          sumSq += v * v;
+          samples++;
+        }
+        const rms = samples > 0 ? Math.sqrt(sumSq / samples) : 0;
+        audioLevel = Math.min(1, Math.max(rms * 3.2, audioLevel * 0.65));
         const timestampUs = Math.round(performance.now() * 1_000);
         if (selectedAudioCodec === "opus" && audioEncoder && audioEncoder.state === "configured" && AudioDataCtor) {
           if ((audioEncoder.encodeQueueSize ?? 0) >= 6) return;
@@ -663,6 +679,7 @@ export async function startCapture(
     capturePipeline,
     get bitrateMbps() { return activeConfig.bitrate / 1_000_000; },
     get paused() { return paused; },
+    get audioLevel() { return paused ? 0 : audioLevel; },
     setBitrate: (mbps: number) => {
       if (stopped || !Number.isFinite(mbps) || mbps <= 0) return;
       const bitrate = Math.round(mbps * 1_000_000);

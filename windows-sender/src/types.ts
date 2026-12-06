@@ -7,7 +7,14 @@ export type CaptureResolution = 540 | 720 | 1080 | 1440 | 2160;
 export type CaptureFps = 30 | 60 | 120;
 export type RemoteAction = "pause" | "resume" | "quality-up" | "quality-down" | "keyframe";
 
-export interface CaptureSource { id: string; name: string; kind: SourceKind }
+export interface CaptureSource {
+  id: string;
+  name: string;
+  kind: SourceKind;
+  thumbnail?: string;
+  appIcon?: string;
+  displayIndex?: number;
+}
 export interface ReceiverDevice { id: string; name: string; ip: string; port: number; source: "UDP" | "mDNS"; lastSeen: number; receiverId?: string }
 export interface AdbDevice { serial: string; state: string; details: string }
 export interface TrustedReceiver { receiverId: string; name: string; pairedAt: number }
@@ -61,6 +68,8 @@ export interface UpdateCheckResult {
   latestVersion: string | null;
   updateAvailable: boolean;
   releaseUrl: string;
+  downloadUrl?: string | null;
+  assetName?: string | null;
   message: string;
 }
 
@@ -101,6 +110,7 @@ export interface LanCastApi {
   system: {
     openDisplaySettings(): Promise<void>;
     checkForUpdates(): Promise<UpdateCheckResult>;
+    installUpdate(downloadUrl: string, assetName?: string | null): Promise<string>;
     openExternal(url: string): Promise<void>;
   };
 }

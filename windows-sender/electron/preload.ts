@@ -63,6 +63,7 @@ const api: LanCastApi = {
   system: {
     openDisplaySettings: () => ipcRenderer.invoke("system:displaySettings") as Promise<void>,
     checkForUpdates: () => ipcRenderer.invoke("system:checkForUpdates") as Promise<UpdateCheckResult>,
+    installUpdate: (downloadUrl, assetName) => ipcRenderer.invoke("system:installUpdate", downloadUrl, assetName) as Promise<string>,
     openExternal: (url) => ipcRenderer.invoke("system:openExternal", url) as Promise<void>,
   },
 };

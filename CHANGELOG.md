@@ -2,6 +2,13 @@
 
 All notable changes to LanCast are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.2.1]
+
+### Added
+- **Visual screen & app window picker:** Live preview thumbnails for every display and application window, native app icons, `Display N` & `● ON TV` badges, quick window search/filter, automatic filtering of empty helper windows and LanCast's own window, and a privacy pill for window-only sharing.
+- **Automatic GitHub Releases updates on both sides:** Both the Windows sender and Android TV receiver silently check GitHub Releases on startup; Windows offers one-click **Download & Install** directly from GitHub Releases, and Android TV highlights **Install vX.Y.Z update** on standby.
+- **Live audio level meter:** Real-time audio transmission meter inside the System audio card on the Windows sender.
+
 ## [1.2.0]
 
 ### Fixes
