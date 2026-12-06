@@ -75,6 +75,7 @@ function createWindow(): void {
     backgroundColor: "#0a0b10",
     title: "LanCast",
     icon: loadAppIcon(),
+    autoHideMenuBar: true,
     show: false,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
@@ -84,6 +85,7 @@ function createWindow(): void {
       webSecurity: true,
     },
   });
+  mainWindow.setMenuBarVisibility(false);
   mainWindow.once("ready-to-show", () => mainWindow?.show());
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   mainWindow.on("minimize", () => { mainWindow?.hide(); });
@@ -215,6 +217,7 @@ function registerIpc(): void {
 }
 
 app.whenReady().then(() => {
+  Menu.setApplicationMenu(null);
   trustStore = new TrustStore(path.join(app.getPath("userData"), "trusted-receivers.json"), {
     isAvailable: () => safeStorage.isEncryptionAvailable(),
     encrypt: (plain) => safeStorage.encryptString(plain),

@@ -328,12 +328,13 @@ export default function App() {
     return () => { stopStatus(); stopDiscovery(); stopControl(); stopTray(); stopUpdateProgress(); };
   }, [refreshSources, refreshAdb, refreshTrusted, handleRemote, togglePause, stopCasting]);
 
-  // Smooth live audio meter while casting.
+  // Smooth live audio meter while casting (only triggers React state update when level moves meaningfully).
   useEffect(() => {
     if (!casting || !audioActive) { setAudioLevel(0); return; }
     const timer = window.setInterval(() => {
-      setAudioLevel(captureRef.current?.audioLevel ?? 0);
-    }, 120);
+      const next = captureRef.current?.audioLevel ?? 0;
+      setAudioLevel((prev) => (Math.abs(next - prev) > 0.02 ? next : prev));
+    }, 150);
     return () => window.clearInterval(timer);
   }, [casting, audioActive]);
 
@@ -560,8 +561,16 @@ export default function App() {
 
       <section className="hero-row">
         <div><span className="eyebrow">YOUR SCREEN, ON YOUR TV</span><h1>Cast directly.<br /><span>No cloud in between.</span></h1></div>
-        <div className="hero-copy"><p>Share a display or app window to an Android TV receiver on your local network. Choose a device, tune the stream, and start when you’re ready.</p><div className="hero-note"><span className="hero-note-dot" /> Wi-Fi · USB/ADB · Direct local connection · Ctrl+Shift+P to pause</div></div>
+        <div className="hero-copy"><p>Open LanCast on your TV, pick it below, choose a screen or app, and press Start casting.</p><div className="hero-note"><span className="hero-note-dot" /> Works offline on Wi-Fi · Encrypted · Ctrl+Shift+P to pause</div></div>
       </section>
+
+      <div className="quickstart-bar" aria-label="Quick start steps">
+        <span className={`quickstart-step ${status.paired ? "done" : "current"}`}><strong>1</strong> {status.paired ? `Connected to ${pairedDeviceName ?? "TV"}` : "Connect to your TV"}</span>
+        <span className="quickstart-arrow">→</span>
+        <span className={`quickstart-step ${casting ? "done" : status.paired ? "current" : ""}`}><strong>2</strong> {selectedSourceId ? "Screen or app selected" : "Pick a screen or app"}</span>
+        <span className="quickstart-arrow">→</span>
+        <span className={`quickstart-step ${casting ? "current" : ""}`}><strong>3</strong> {casting ? "Casting live with audio" : "Press Start casting"}</span>
+      </div>
 
       <div className="workspace-grid">
         <div className="workspace-main">

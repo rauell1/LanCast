@@ -195,3 +195,13 @@ h1 span { color: #929bff; }
 .audio-meter-fill { height: 100%; background: linear-gradient(90deg, #65dba5, #8993ff); border-radius: 999px; transition: width 90ms linear; }
 .update-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; padding: 11px 16px; background: linear-gradient(90deg, rgba(96,110,255,.16), rgba(65,190,140,.1)); border: 1px solid rgba(137,147,255,.35); border-radius: 12px; font-size: 12px; }
 .update-banner-actions { display: flex; align-items: center; gap: 8px; }
+.disclosure-toggle { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 8px; margin-top: 14px; padding: 10px 12px; color: #d5d7e4; background: #141620; border: 1px solid #282b39; border-radius: 10px; cursor: pointer; font-size: 10px; font-weight: 700; transition: .15s; }
+.disclosure-toggle:hover { border-color: #49508c; background: #191c2a; }
+.quickstart-bar { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; padding: 10px 14px; background: rgba(255,255,255,.025); border: 1px solid rgba(255,255,255,.07); border-radius: 12px; font-size: 11px; }
+.quickstart-step { display: inline-flex; align-items: center; gap: 7px; color: #7e8296; font-weight: 600; }
+.quickstart-step strong { width: 19px; height: 19px; display: grid; place-items: center; border-radius: 50%; background: #222534; color: #9ea2b4; font-size: 10px; }
+.quickstart-step.current { color: #eceef8; }
+.quickstart-step.current strong { background: #6d7cff; color: #fff; }
+.quickstart-step.done { color: #8fe8be; }
+.quickstart-step.done strong { background: rgba(85,217,160,.2); color: #65dba5; }
+.quickstart-arrow { color: #4a4e61; }

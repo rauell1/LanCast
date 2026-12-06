@@ -349,6 +349,7 @@ export async function startCapture(
   let frameCallbackHandle = 0;
   let audioContext: AudioContext | null = null;
   let audioWorkletNode: AudioWorkletNode | null = null;
+  let audioSilentGain: GainNode | null = null;
   let audioProcessor: ScriptProcessorNode | null = null;
   let audioSource: MediaStreamAudioSourceNode | null = null;
   let audioEncoder: AudioEncoderLike | null = null;
@@ -425,6 +426,8 @@ export async function startCapture(
     audioEncoder = null;
     audioWorkletNode?.disconnect();
     audioWorkletNode = null;
+    audioSilentGain?.disconnect();
+    audioSilentGain = null;
     audioProcessor?.disconnect();
     audioProcessor = null;
     audioSource?.disconnect();
@@ -597,11 +600,14 @@ export async function startCapture(
         const blobUrl = URL.createObjectURL(new Blob([PCM_WORKLET_SOURCE], { type: "application/javascript" }));
         try {
           await audioContext.audioWorklet.addModule(blobUrl);
+          // Connect through a zero-gain node to destination so Chromium's audio thread always pulls frames without echoing locally.
           audioWorkletNode = new AudioWorkletNode(audioContext, "lancast-audio-worklet", {
             numberOfInputs: 1,
-            numberOfOutputs: 0,
+            numberOfOutputs: 1,
             channelCount: AUDIO_CHANNELS,
           });
+          audioSilentGain = audioContext.createGain();
+          audioSilentGain.gain.value = 0;
           audioWorkletNode.port.onmessage = (event: MessageEvent<Float32Array>) => {
             const planar = event.data;
             if (planar instanceof Float32Array && planar.length >= AUDIO_CHANNELS) {
@@ -609,10 +615,14 @@ export async function startCapture(
             }
           };
           audioSource.connect(audioWorkletNode);
+          audioWorkletNode.connect(audioSilentGain);
+          audioSilentGain.connect(audioContext.destination);
           workletReady = true;
         } catch {
           audioWorkletNode?.disconnect();
           audioWorkletNode = null;
+          audioSilentGain?.disconnect();
+          audioSilentGain = null;
         } finally {
           URL.revokeObjectURL(blobUrl);
         }
@@ -641,6 +651,8 @@ export async function startCapture(
       selectedAudioCodec = "pcm_s16le";
       audioWorkletNode?.disconnect();
       audioWorkletNode = null;
+      audioSilentGain?.disconnect();
+      audioSilentGain = null;
       audioProcessor?.disconnect();
       audioProcessor = null;
       audioSource?.disconnect();

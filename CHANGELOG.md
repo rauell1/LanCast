@@ -2,6 +2,15 @@
 
 All notable changes to LanCast are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.2.5]
+
+### Fixed
+- **TV audio playback (Opus & AudioWorklet):** Connected the Windows `AudioWorkletNode` through a zero-gain node to `AudioContext.destination` so Chromium's audio graph always pulls system loopback audio without local echo, and guarded Android TV A/V sync against timestamp divergence so audio is never silently dropped.
+
+### Improved
+- **Simpler first-time experience:** Added a live 3-step quick-start guide (`Connect TV → Pick screen/app → Start casting`), collapsed advanced stream sliders and optional USB/ADB controls behind clean toggles, and removed the default Electron menu bar.
+- **Lower UI overhead:** Throttled audio level state updates to avoid unnecessary React re-renders during casting.
+
 ## [1.2.4]
 
 ### Improved

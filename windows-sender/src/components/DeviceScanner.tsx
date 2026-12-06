@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { AdbDevice, ReceiverDevice, TrustedReceiver } from "../types";
 
 export interface LastTarget { host: string; port: number; name: string }
@@ -32,6 +33,7 @@ interface Props {
 }
 
 export function DeviceScanner(props: Props) {
+  const [showUsb, setShowUsb] = useState(false);
   const selectedDevice = props.devices.find((device) => device.id === props.selectedDeviceId);
   const onlineUsb = props.adbDevices.filter((device) => device.state === "device");
   const isTrusted = (device: ReceiverDevice) => !!device.receiverId && props.trusted.some((entry) => entry.receiverId === device.receiverId);
@@ -93,20 +95,28 @@ export function DeviceScanner(props: Props) {
       </div>
 
       <div className="usb-connect">
-        <div className="subheading"><span>USB cable · ADB</span><button className="text-button" onClick={props.onRefreshAdb}>Refresh devices</button></div>
-        <div className="field-row">
-          <label className="field grow"><span>Android TV device</span>
-            <select value={props.selectedAdbSerial} onChange={(event) => props.onSelectAdb(event.target.value)}>
-              <option value="">{props.adbDevices.length ? "Select a USB device" : "No ADB devices detected"}</option>
-              {props.adbDevices.map((device) => <option key={device.serial} value={device.serial}>{device.serial} · {device.state}</option>)}
-            </select>
-          </label>
-        </div>
-        <div className="button-row">
-          <button className="button button-secondary" onClick={props.onConnectUsb} disabled={props.busy || props.connected || !props.selectedAdbSerial || !onlineUsb.some((device) => device.serial === props.selectedAdbSerial)}>Connect via USB</button>
-          <button className="button button-quiet" onClick={props.onInstallUsb} disabled={props.busy || !props.selectedAdbSerial}>Install APK…</button>
-        </div>
-        <p className="fine-print">USB mode requires ADB debugging to be enabled and authorized on the TV. Install Android Platform Tools if no device appears.</p>
+        <button className="disclosure-toggle" style={{ marginTop: 0 }} onClick={() => setShowUsb((open) => !open)} aria-expanded={showUsb}>
+          <span>USB cable · ADB (optional)</span>
+          <span className="muted">{onlineUsb.length ? `${onlineUsb.length} device ready` : "Not needed for Wi-Fi"} {showUsb ? "▴" : "▾"}</span>
+        </button>
+        {showUsb && (
+          <div style={{ marginTop: 10 }}>
+            <div className="subheading"><span>Android TV over USB</span><button className="text-button" onClick={props.onRefreshAdb}>Refresh devices</button></div>
+            <div className="field-row">
+              <label className="field grow"><span>Android TV device</span>
+                <select value={props.selectedAdbSerial} onChange={(event) => props.onSelectAdb(event.target.value)}>
+                  <option value="">{props.adbDevices.length ? "Select a USB device" : "No ADB devices detected"}</option>
+                  {props.adbDevices.map((device) => <option key={device.serial} value={device.serial}>{device.serial} · {device.state}</option>)}
+                </select>
+              </label>
+            </div>
+            <div className="button-row" style={{ marginTop: 8 }}>
+              <button className="button button-secondary" onClick={props.onConnectUsb} disabled={props.busy || props.connected || !props.selectedAdbSerial || !onlineUsb.some((device) => device.serial === props.selectedAdbSerial)}>Connect via USB</button>
+              <button className="button button-quiet" onClick={props.onInstallUsb} disabled={props.busy || !props.selectedAdbSerial}>Install APK…</button>
+            </div>
+            <p className="fine-print">USB mode requires ADB debugging to be enabled and authorized on the TV.</p>
+          </div>
+        )}
       </div>
 
       {props.trusted.length > 0 && (

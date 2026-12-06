@@ -142,6 +142,8 @@ class AudioStreamPlayer(
         if (videoPts <= 0L || audioPtsUs <= 0L) return false
         val targetPts = audioPtsUs + syncOffsetUs
         val deltaUs = targetPts - videoPts
+        // If audio and video clocks diverge by > 2s (e.g. decoder timestamp rebase), play audio rather than muting.
+        if (kotlin.math.abs(deltaUs) > 2_000_000L) return false
         if (deltaUs < -SYNC_DROP_THRESHOLD_US) return true
         if (deltaUs > SYNC_WAIT_THRESHOLD_US) {
             val waitMs = ((deltaUs - SYNC_WAIT_THRESHOLD_US) / 1_000L).coerceAtMost(MAX_SYNC_WAIT_MS)
@@ -182,6 +184,7 @@ class AudioStreamPlayer(
         try {
             decoder = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS)
             val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_OPUS, SAMPLE_RATE, CHANNELS)
+            format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 65_536)
             format.setByteBuffer("csd-0", ByteBuffer.wrap(buildOpusHead()))
             format.setByteBuffer("csd-1", ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(OPUS_PRE_SKIP_NS).apply { flip() })
             format.setByteBuffer("csd-2", ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(OPUS_SEEK_PREROLL_NS).apply { flip() })
@@ -241,7 +244,7 @@ class AudioStreamPlayer(
         private const val BYTES_PER_SAMPLE_FRAME = 4
         private const val STALE_AUDIO_WINDOW_US = 500_000L
         private const val SYNC_WAIT_THRESHOLD_US = 35_000L
-        private const val SYNC_DROP_THRESHOLD_US = 180_000L
+        private const val SYNC_DROP_THRESHOLD_US = 350_000L
         private const val MAX_SYNC_WAIT_MS = 60L
         private const val OPUS_PRE_SKIP_SAMPLES = 312
         private const val OPUS_PRE_SKIP_NS = 6_500_000L
