@@ -50,7 +50,7 @@ export class CaptureSourceController {
         callback({});
         return;
       }
-      callback({ video: selected, ...(this.includeSystemAudio ? { audio: "loopback" } : {}) });
+      callback({ video: selected, ...(this.includeSystemAudio ? { audio: "loopbackWithMute" } : {}) });
     } catch {
       callback({});
     }

@@ -228,7 +228,7 @@ export async function startCapture(
       const first = await Promise.race([
         reader.read(),
         new Promise<{ value?: FrameLike; done: boolean }>((_, reject) =>
-          window.setTimeout(() => reject(new Error("Timed out waiting for display frames.")), 6_000),
+          window.setTimeout(() => reject(new Error("Timed out waiting for display frames.")), 1_800),
         ),
       ]);
       if (first.value && !first.done) {
@@ -261,8 +261,11 @@ export async function startCapture(
           };
           const onMetadata = () => el.videoWidth && el.videoHeight
             ? finish()
-            : finish(new Error("Capture source returned no video dimensions."));
-          const timeout = window.setTimeout(() => finish(new Error("Timed out waiting for display frames.")), 8_000);
+            : finish(new Error("That window did not provide video frames (it may be minimized or protected). Restore the window or cast the full Display instead."));
+          const timeout = window.setTimeout(
+            () => finish(new Error("That window isn't sending frames (it may be minimized or DRM-protected). Restore it or cast the full Display instead.")),
+            4_500,
+          );
           el.addEventListener("loadedmetadata", onMetadata, { once: true });
           if (el.videoWidth && el.videoHeight) finish();
         });
@@ -398,16 +401,45 @@ export async function startCapture(
     void window.lancast.cast.sendPacket(MESSAGE.CONTROL, 0, 0, payload).catch(() => undefined);
   };
 
-  try {
-    encoder = new Encoder({
+  const createAndConfigureEncoder = (config: EncoderConfigLike): EncoderLike => {
+    const enc = new Encoder({
       output: (chunk) => {
         const bytes = new Uint8Array(chunk.byteLength);
         chunk.copyTo(bytes);
         void send(MESSAGE.VIDEO, chunk.type === "key" ? FLAG_KEY_FRAME : 0, chunk.timestamp, bytes, "video");
       },
-      error: (error) => { void stopInternal(); console.error("LanCast encoder error", error); },
+      error: (error) => {
+        console.error("LanCast encoder error", error);
+        // If a hardware AV1/HEVC/H.264 encoder fails on an unusual app window, fall back cleanly to software H.264.
+        if (!stopped && (activeConfig.hardwareAcceleration !== "prefer-software" || selectedCodec !== "h264")) {
+          const fallback: EncoderConfigLike = {
+            codec: codecString("h264", settings.resolution, settings.fps),
+            width: frameWidth,
+            height: frameHeight,
+            bitrate: activeConfig.bitrate,
+            framerate: settings.fps,
+            latencyMode: "realtime",
+            hardwareAcceleration: "prefer-software",
+            avc: { format: "annexb" },
+          };
+          try {
+            selectedCodec = "h264";
+            activeConfig = fallback;
+            encoder = createAndConfigureEncoder(fallback);
+            forceKeyFrame = true;
+            void window.lancast.cast.sendPacket(MESSAGE.CONFIG, 0, 0, configPayload()).catch(() => undefined);
+            return;
+          } catch { /* Fall through to stop. */ }
+        }
+        void stopInternal();
+      },
     });
-    encoder.configure(activeConfig);
+    enc.configure(config);
+    return enc;
+  };
+
+  try {
+    encoder = createAndConfigureEncoder(activeConfig);
   } catch (error) {
     releaseCapture();
     throw new Error(`Could not start video encoder: ${(error as Error).message}`);

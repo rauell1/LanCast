@@ -109,11 +109,11 @@ export function SourcePicker(props: Props) {
       <div className="audio-toggle-row">
         <div className="audio-icon">♫</div>
         <div className="audio-copy">
-          <strong>System audio to TV</strong>
+          <strong>Send audio to TV only</strong>
           <span>
             {props.isCasting && props.audioActive
-              ? "Transmitting live audio to TV"
-              : "Capture laptop playback and send it to the TV"}
+              ? "Playing on TV (laptop muted until turned off)"
+              : "Mutes laptop speakers while casting audio to the TV"}
           </span>
           {props.isCasting && props.audioActive && (
             <div className="audio-meter" aria-label="Live audio transmission level">

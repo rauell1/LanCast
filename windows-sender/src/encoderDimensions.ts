@@ -33,8 +33,9 @@ export function calculateEncoderDimensions(
   // Scale to fit the target resolution (including upscaling smaller app windows so TVs render them full-size).
   let scale = Math.min(maxHeight / sourceHeight, 4_096 / sourceWidth, 2);
   const dimensionsAtScale = (value: number): EncoderDimensions => {
-    const width = Math.max(2, Math.floor(sourceWidth * value / 2) * 2);
-    const height = Math.max(2, Math.floor(sourceHeight * value / 2) * 2);
+    // Align to multiples of 8 so GPU encoders and Android TV hardware decoders never choke on odd window strides.
+    const width = Math.max(64, Math.floor(sourceWidth * value / 8) * 8);
+    const height = Math.max(64, Math.floor(sourceHeight * value / 8) * 8);
     return { width, height, macroblocksPerFrame: Math.ceil(width / 16) * Math.ceil(height / 16) };
   };
 

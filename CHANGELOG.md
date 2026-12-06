@@ -2,6 +2,14 @@
 
 All notable changes to LanCast are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.2.8]
+
+### Improved
+- **TV-only audio mode (`loopbackWithMute`):** Turning **Send audio to TV only** ON automatically mutes your laptop speakers while casting audio to the TV; turning it OFF or stopping the cast automatically restores laptop speaker audio.
+
+### Fixed
+- **Black-screen app windows & stuck "Switching screen…":** Aligns encoded window dimensions to multiples of 8 (preventing GPU encoder and Android TV decoder black frames on odd window strides), automatically falls back to software H.264 if a hardware encoder errors on an unusual window, and shortens frame-wait timeouts with a clear hint when a window is minimized or DRM-protected.
+
 ## [1.2.7]
 
 ### Fixed
