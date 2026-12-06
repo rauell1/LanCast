@@ -26,14 +26,16 @@ const LAST_TARGET_STORAGE_KEY = "lancast.lastTarget.v1";
 const VALID_RESOLUTIONS: readonly CaptureResolution[] = [540, 720, 1080, 1440, 2160];
 
 const initialSettings: StreamSettings = {
-  resolution: 720,
-  fps: 30,
-  bitrateMbps: 5,
+  resolution: 1080,
+  fps: 60,
+  bitrateMbps: 14,
   lowLatency: true,
   systemAudio: true,
   adaptive: true,
   codec: "auto",
   audioCodec: "auto",
+  allow4k: false,
+  autoStart: true,
 };
 
 const initialStatus: CastStatus = {
@@ -58,10 +60,12 @@ function loadSavedSettings(): StreamSettings {
     const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) return initialSettings;
     const parsed = JSON.parse(raw) as Partial<StreamSettings>;
-    const resolution = VALID_RESOLUTIONS.includes(parsed.resolution as CaptureResolution)
+    const allow4k = typeof parsed.allow4k === "boolean" ? parsed.allow4k : false;
+    const rawRes = VALID_RESOLUTIONS.includes(parsed.resolution as CaptureResolution)
       ? (parsed.resolution as CaptureResolution)
       : initialSettings.resolution;
-    const fps = parsed.fps === 120 ? 120 : parsed.fps === 60 ? 60 : 30;
+    const resolution: CaptureResolution = rawRes === 2160 && !allow4k ? 1080 : rawRes;
+    const fps = parsed.fps === 120 ? 120 : parsed.fps === 60 ? 60 : parsed.fps === 30 ? 30 : initialSettings.fps;
     const bitrateMbps = typeof parsed.bitrateMbps === "number" && Number.isFinite(parsed.bitrateMbps)
       ? Math.min(50, Math.max(2, Math.round(parsed.bitrateMbps)))
       : initialSettings.bitrateMbps;
@@ -76,6 +80,8 @@ function loadSavedSettings(): StreamSettings {
       adaptive: typeof parsed.adaptive === "boolean" ? parsed.adaptive : initialSettings.adaptive,
       codec,
       audioCodec,
+      allow4k,
+      autoStart: typeof parsed.autoStart === "boolean" ? parsed.autoStart : initialSettings.autoStart,
     };
   } catch {
     return initialSettings;
@@ -133,6 +139,8 @@ export default function App() {
   const selectedSourceRef = useRef<string>(selectedSourceId);
   const controllerRef = useRef<AdaptiveBitrateController | null>(null);
   const swappingRef = useRef(false);
+  const userStoppedRef = useRef(false);
+  const autoConnectTriedRef = useRef(false);
   settingsRef.current = settings;
   selectedSourceRef.current = selectedSourceId;
 
@@ -222,6 +230,7 @@ export default function App() {
   }, []);
 
   const stopCasting = useCallback(async () => {
+    userStoppedRef.current = true;
     const current = captureRef.current;
     captureRef.current = null;
     controllerRef.current = null;
@@ -509,14 +518,15 @@ export default function App() {
     }
   };
 
-  const beginCasting = async () => {
+  const beginCasting = useCallback(async () => {
     if (!selectedSourceId) { setNotice("Select a display or application window first."); return; }
     if (!captureReady) { setNotice("Capture is still preparing. Wait a moment and try again."); return; }
+    userStoppedRef.current = false;
     setNotice("");
     try {
-      const stream = await startCapture(settings, status.codecs, status.audioCodecs);
+      const stream = await startCapture(settingsRef.current, statusRef.current.codecs, statusRef.current.audioCodecs);
       captureRef.current = stream;
-      controllerRef.current = settings.adaptive ? new AdaptiveBitrateController(settings.bitrateMbps) : null;
+      controllerRef.current = settingsRef.current.adaptive ? new AdaptiveBitrateController(settingsRef.current.bitrateMbps) : null;
       setLiveBitrate(stream.bitrateMbps);
       setActiveCodec(codecLabel(stream.codec));
       setActiveAudioCodec(stream.audioAvailable ? audioCodecLabel(stream.audioCodec) : "Video only");
@@ -525,12 +535,32 @@ export default function App() {
       setTelemetry([]);
       setPaused(false);
       setCasting(true);
-      if (settings.systemAudio && !stream.audioAvailable) setNotice("Video is casting, but the system did not provide loopback audio. You can continue video-only or check audio capture settings.");
+      if (settingsRef.current.systemAudio && !stream.audioAvailable) setNotice("Video is casting, but the system did not provide loopback audio. You can continue video-only or check audio capture settings.");
     } catch (error) {
       await window.lancast.cast.disconnect().catch(() => undefined);
       setNotice(`Could not start casting: ${messageOf(error)}`);
     }
-  };
+  }, [selectedSourceId, captureReady]);
+
+  // Auto-connect to a trusted discovered TV (or last remembered TV) on launch.
+  useEffect(() => {
+    if (!settings.autoStart || userStoppedRef.current || autoConnectTriedRef.current || busy || status.connected || status.reconnecting) return;
+    const trustedDevice = devices.find((d) => d.receiverId && trusted.some((t) => t.receiverId === d.receiverId));
+    const target = trustedDevice
+      ? { host: trustedDevice.ip, port: trustedDevice.port }
+      : lastTarget && trusted.length > 0
+        ? { host: lastTarget.host, port: lastTarget.port }
+        : null;
+    if (!target) return;
+    autoConnectTriedRef.current = true;
+    void connectToHost(target.host, target.port);
+  }, [settings.autoStart, devices, trusted, lastTarget, busy, status.connected, status.reconnecting]);
+
+  // Auto-start casting in high quality as soon as paired and capture is ready.
+  useEffect(() => {
+    if (!settings.autoStart || userStoppedRef.current || !status.paired || !captureReady || !selectedSourceId || casting || captureRef.current || swappingRef.current) return;
+    void beginCasting();
+  }, [settings.autoStart, status.paired, captureReady, selectedSourceId, casting, beginCasting]);
 
   const pairedDeviceName = status.receiverName ?? devices.find((device) => device.id === selectedDeviceId)?.name;
   const forgetReceiver = async (receiverId: string) => {

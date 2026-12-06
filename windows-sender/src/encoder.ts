@@ -88,7 +88,7 @@ const MAX_ENCODER_QUEUE = 3;
 const AUDIO_SAMPLE_RATE = 48_000;
 const AUDIO_CHANNELS = 2;
 const OPUS_FRAME_SAMPLES = 960; // 20 ms at 48 kHz
-const OPUS_BITRATE = 128_000;
+const OPUS_BITRATE = 256_000; // Full-band transparent stereo quality
 const encoderSupportCache = new Map<string, boolean>();
 
 /**
@@ -376,7 +376,7 @@ export async function startCapture(
       }
       pendingVideo++;
     } else {
-      if (pendingAudio >= 4) return;
+      if (pendingAudio >= 12) return;
       pendingAudio++;
     }
     try {
@@ -576,7 +576,7 @@ export async function startCapture(
           sampleRate: AUDIO_SAMPLE_RATE,
           numberOfChannels: AUDIO_CHANNELS,
           bitrate: OPUS_BITRATE,
-          opus: { frameDuration: 20_000, signal: "auto" },
+          opus: { frameDuration: 20_000, signal: "music" },
         };
         try {
           if ((await AudioEnc.isConfigSupported(opusConfig)).supported) {
@@ -597,8 +597,11 @@ export async function startCapture(
         }
       }
 
+      let audioBasePtsUs: number | null = null;
+      let audioFramesSent = 0;
+
       const handlePlanarAudio = (planar: Float32Array, frames: number) => {
-        if (!mediaReady || stopped || paused || pendingAudio >= 4) {
+        if (!mediaReady || stopped || paused || pendingAudio >= 12) {
           audioLevel = 0;
           return;
         }
@@ -612,9 +615,12 @@ export async function startCapture(
         }
         const rms = samples > 0 ? Math.sqrt(sumSq / samples) : 0;
         audioLevel = Math.min(1, Math.max(rms * 3.2, audioLevel * 0.65));
-        const timestampUs = Math.round(performance.now() * 1_000);
+        // Sample-exact monotonic timestamp eliminates main-thread jitter and AudioTrack underrun crackles.
+        if (audioBasePtsUs === null) audioBasePtsUs = Math.round(performance.now() * 1_000);
+        const timestampUs = audioBasePtsUs + Math.round((audioFramesSent * 1_000_000) / AUDIO_SAMPLE_RATE);
+        audioFramesSent += frames;
         if (selectedAudioCodec === "opus" && audioEncoder && audioEncoder.state === "configured" && AudioDataCtor) {
-          if ((audioEncoder.encodeQueueSize ?? 0) >= 6) return;
+          if ((audioEncoder.encodeQueueSize ?? 0) >= 12) return;
           const data = new AudioDataCtor({
             format: "f32-planar",
             sampleRate: AUDIO_SAMPLE_RATE,
@@ -629,7 +635,7 @@ export async function startCapture(
         }
       };
 
-      audioContext = new AudioContext({ sampleRate: AUDIO_SAMPLE_RATE, latencyHint: "interactive" });
+      audioContext = new AudioContext({ sampleRate: AUDIO_SAMPLE_RATE, latencyHint: "playback" });
       audioSource = audioContext.createMediaStreamSource(new MediaStream([audioTrack]));
       let workletReady = false;
       if (audioContext.audioWorklet) {

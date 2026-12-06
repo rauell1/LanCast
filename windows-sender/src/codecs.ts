@@ -67,5 +67,5 @@ export function audioCodecCandidates(preference: AudioCodecPreference, receiverA
 }
 
 export function audioCodecLabel(codec: AudioCodecName): string {
-  return codec === "opus" ? "Opus 128 kbps" : "PCM 16-bit";
+  return codec === "opus" ? "Opus 256 kbps Hi-Fi" : "PCM 16-bit";
 }

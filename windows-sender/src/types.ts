@@ -29,6 +29,8 @@ export interface StreamSettings {
   adaptive: boolean;
   codec: CodecPreference;
   audioCodec: AudioCodecPreference;
+  allow4k: boolean;
+  autoStart: boolean;
 }
 
 export interface CastStatus {

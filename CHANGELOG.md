@@ -2,6 +2,15 @@
 
 All notable changes to LanCast are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.2.9]
+
+### Fixed
+- **Hi-Fi TV audio quality:** Upgraded Opus encoding to **256 kbps full-band stereo (`signal: "music"`)**, replaced jittery wall-clock audio timestamps with sample-exact monotonic timestamps, increased Android TV `AudioTrack` buffering (`3× minBuffer` in standard music mode), and removed automatic sleep/drop jitter from normal audio playback.
+
+### Improved
+- **High-quality 1080p60 default & optional 4K switch:** Defaults to **1080p · 60 FPS · 14 Mbps** (`High Quality HD`) and hides **4K (2160p)** behind an optional **Enable 4K (2160p) mode** toggle (off by default) so non-4K TVs never get a blank display.
+- **Auto-connect & auto-start on launch:** Automatically connects to your trusted TV and starts casting in high quality as soon as LanCast opens (respecting manual Stop/Disconnect, with an on/off switch in Stream quality).
+
 ## [1.2.8]
 
 ### Improved

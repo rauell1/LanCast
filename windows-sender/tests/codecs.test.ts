@@ -34,7 +34,7 @@ describe("codec selection", () => {
     expect(audioCodecCandidates("auto", ["pcm_s16le"])).toEqual(["pcm_s16le"]);
     expect(audioCodecCandidates("pcm_s16le", ["opus", "pcm_s16le"])).toEqual(["pcm_s16le"]);
     expect(audioCodecCandidates("opus", [])).toEqual(["pcm_s16le"]);
-    expect(audioCodecLabel("opus")).toBe("Opus 128 kbps");
+    expect(audioCodecLabel("opus")).toBe("Opus 256 kbps Hi-Fi");
     expect(audioCodecLabel("pcm_s16le")).toBe("PCM 16-bit");
   });
 });

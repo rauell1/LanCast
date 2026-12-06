@@ -10,10 +10,10 @@ interface Props {
 }
 
 const presets: Array<{ id: string; label: string; detail: string; patch: Partial<StreamSettings> }> = [
+  { id: "cinema", label: "High Quality HD", detail: "1080p · 60 FPS · Sharp & smooth", patch: { resolution: 1080, fps: 60, bitrateMbps: 14, lowLatency: true, adaptive: true, codec: "auto", audioCodec: "opus" } },
+  { id: "gaming", label: "Gaming 120Hz", detail: "1080p · 120 FPS · Ultra-low lag", patch: { resolution: 1080, fps: 120, bitrateMbps: 22, lowLatency: true, adaptive: true, codec: "auto", audioCodec: "opus" } },
   { id: "office", label: "Everyday / Office", detail: "1080p · 30 FPS · Crisp text", patch: { resolution: 1080, fps: 30, bitrateMbps: 8, lowLatency: true, adaptive: true, codec: "auto", audioCodec: "opus" } },
-  { id: "gaming", label: "Gaming", detail: "1080p · 120 FPS · Ultra-low lag", patch: { resolution: 1080, fps: 120, bitrateMbps: 22, lowLatency: true, adaptive: true, codec: "auto", audioCodec: "opus" } },
-  { id: "cinema", label: "Cinema 4K", detail: "4K · 60 FPS · High detail", patch: { resolution: 2160, fps: 60, bitrateMbps: 35, lowLatency: false, adaptive: true, codec: "auto", audioCodec: "opus" } },
-  { id: "weak", label: "Weak Wi-Fi", detail: "720p · 30 FPS · Most stable", patch: { resolution: 720, fps: 30, bitrateMbps: 4, lowLatency: true, adaptive: true, codec: "auto", audioCodec: "opus" } },
+  { id: "weak", label: "Weak Wi-Fi", detail: "720p · 30 FPS · Most stable", patch: { resolution: 720, fps: 30, bitrateMbps: 5, lowLatency: true, adaptive: true, codec: "auto", audioCodec: "opus" } },
 ];
 
 const codecs: Array<{ value: CodecPreference; label: string }> = [
@@ -25,15 +25,14 @@ const codecs: Array<{ value: CodecPreference; label: string }> = [
 
 const audioCodecs: Array<{ value: AudioCodecPreference; label: string }> = [
   { value: "auto", label: "Auto" },
-  { value: "opus", label: "Opus" },
+  { value: "opus", label: "Opus Hi-Fi" },
   { value: "pcm_s16le", label: "PCM" },
 ];
 
-const resolutions: Array<{ value: StreamSettings["resolution"]; label: string; detail: string }> = [
-  { value: 2160, label: "4K", detail: "Ethernet / USB" },
+const baseResolutions: Array<{ value: StreamSettings["resolution"]; label: string; detail: string }> = [
   { value: 1440, label: "1440p", detail: "5 GHz / AV1" },
-  { value: 1080, label: "1080p", detail: "Crisp detail" },
-  { value: 720, label: "720p", detail: "Recommended" },
+  { value: 1080, label: "1080p", detail: "Recommended HD" },
+  { value: 720, label: "720p", detail: "Balanced" },
   { value: 540, label: "540p", detail: "Weak Wi-Fi" },
 ];
 
@@ -45,6 +44,16 @@ export function StreamSettingsPanel({ settings, onChange, receiverCodecs, receiv
   const codecNames = receiverCodecs.map((codec) => codec === "av1" ? "AV1" : codec === "h265" ? "H.265" : "H.264").join(", ");
   const isPresetActive = (patch: Partial<StreamSettings>) =>
     settings.resolution === patch.resolution && settings.fps === patch.fps && settings.bitrateMbps === patch.bitrateMbps;
+  const resolutions = settings.allow4k
+    ? [{ value: 2160 as const, label: "4K", detail: "Requires 4K TV" }, ...baseResolutions]
+    : baseResolutions;
+
+  const toggle4k = (enabled: boolean) => {
+    set({
+      allow4k: enabled,
+      resolution: !enabled && settings.resolution === 2160 ? 1080 : settings.resolution,
+    });
+  };
 
   return (
     <section className="panel settings-panel">
@@ -59,6 +68,15 @@ export function StreamSettingsPanel({ settings, onChange, receiverCodecs, receiv
           ))}
         </div>
       </div>
+
+      <label className="audio-toggle-row compact-toggle">
+        <div className="latency-icon">⚡</div>
+        <div className="audio-copy">
+          <strong>Auto-connect & start casting</strong>
+          <span>Automatically connect to your trusted TV and cast on launch</span>
+        </div>
+        <span className="switch"><input type="checkbox" checked={settings.autoStart} onChange={(event) => set({ autoStart: event.target.checked })} /><span className="switch-track" /></span>
+      </label>
 
       <button
         className="disclosure-toggle"
@@ -79,8 +97,16 @@ export function StreamSettingsPanel({ settings, onChange, receiverCodecs, receiv
               </button>)}
             </div>
           </div>
+          <label className="audio-toggle-row compact-toggle">
+            <div className="latency-icon">4K</div>
+            <div className="audio-copy">
+              <strong>Enable 4K (2160p) option</strong>
+              <span>Optional — only enable if both your PC and TV decode 4K</span>
+            </div>
+            <span className="switch"><input type="checkbox" checked={settings.allow4k} onChange={(event) => toggle4k(event.target.checked)} /><span className="switch-track" /></span>
+          </label>
           <div className="setting-block">
-            <div className="subheading"><span>Frame rate</span><span className="muted">{casting ? "Applies live" : "120 FPS for high-refresh TVs"}</span></div>
+            <div className="subheading"><span>Frame rate</span><span className="muted">{casting ? "Applies live" : "60 FPS recommended"}</span></div>
             <div className="segmented-control">
               {frameRates.map((fps) => <button key={fps} className={settings.fps === fps ? "active" : ""} onClick={() => set({ fps })}>{fps} FPS</button>)}
             </div>
@@ -88,7 +114,7 @@ export function StreamSettingsPanel({ settings, onChange, receiverCodecs, receiv
           <div className="setting-block bitrate-block">
             <div className="subheading"><span>{settings.adaptive ? "Maximum bitrate" : "Video bitrate"}</span><strong>{settings.bitrateMbps} Mbps</strong></div>
             <input className="range" type="range" min={2} max={50} step={1} value={settings.bitrateMbps} onChange={(event) => set({ bitrateMbps: Number(event.target.value) })} aria-label="Video bitrate in megabits per second" />
-            <div className="range-labels"><span>2 · low bandwidth</span><span>50 · 4K60 / 1080p120</span></div>
+            <div className="range-labels"><span>2 · low bandwidth</span><span>50 · ultra detail</span></div>
           </div>
           <div className="setting-block">
             <div className="subheading"><span>Video codec</span><span className="muted">{receiverCodecs.length ? `TV decodes ${codecNames}` : "Auto picks AV1 → H.265 → H.264"}</span></div>
@@ -97,7 +123,7 @@ export function StreamSettingsPanel({ settings, onChange, receiverCodecs, receiv
             </div>
           </div>
           <div className="setting-block">
-            <div className="subheading"><span>Audio codec</span><span className="muted">{receiverAudioCodecs.includes("opus") ? "Opus saves ~1.4 Mbps over PCM" : "TV accepts PCM 16-bit"}</span></div>
+            <div className="subheading"><span>Audio codec</span><span className="muted">{receiverAudioCodecs.includes("opus") ? "Opus 256 kbps full-band stereo" : "TV accepts PCM 16-bit"}</span></div>
             <div className="segmented-control">
               {audioCodecs.map((item) => <button key={item.value} className={settings.audioCodec === item.value ? "active" : ""} onClick={() => set({ audioCodec: item.value })}>{item.label}</button>)}
             </div>

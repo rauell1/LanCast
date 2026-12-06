@@ -22,7 +22,7 @@ class AudioStreamPlayer(
     private val videoPtsProvider: () -> Long = { 0L }
 ) {
     private data class AudioChunk(val bytes: ByteArray, val timestampUs: Long)
-    private val queue = ArrayBlockingQueue<AudioChunk>(28)
+    private val queue = ArrayBlockingQueue<AudioChunk>(48)
     private val running = AtomicBoolean(false)
     @Volatile private var muted = false
     @Volatile private var activeCodec = CODEC_PCM
@@ -98,32 +98,24 @@ class AudioStreamPlayer(
             AudioFormat.CHANNEL_OUT_STEREO,
             AudioFormat.ENCODING_PCM_16BIT
         ).coerceAtLeast(SAMPLE_RATE / 4)
+        // Use a generous 3x buffer in standard media mode so Wi-Fi jitter never causes crackles or underruns.
+        val bufferSize = minBuffer * 3
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val attrs = AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                 .build()
             val format = AudioFormat.Builder()
                 .setSampleRate(SAMPLE_RATE)
                 .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                 .build()
-            return try {
-                AudioTrack.Builder()
-                    .setAudioAttributes(attrs)
-                    .setAudioFormat(format)
-                    .setBufferSizeInBytes(minBuffer)
-                    .setTransferMode(AudioTrack.MODE_STREAM)
-                    .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
-                    .build()
-            } catch (_: Exception) {
-                AudioTrack.Builder()
-                    .setAudioAttributes(attrs)
-                    .setAudioFormat(format)
-                    .setBufferSizeInBytes(minBuffer * 2)
-                    .setTransferMode(AudioTrack.MODE_STREAM)
-                    .build()
-            }
+            return AudioTrack.Builder()
+                .setAudioAttributes(attrs)
+                .setAudioFormat(format)
+                .setBufferSizeInBytes(bufferSize)
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .build()
         }
         @Suppress("DEPRECATION")
         return AudioTrack(
@@ -131,18 +123,18 @@ class AudioStreamPlayer(
             SAMPLE_RATE,
             AudioFormat.CHANNEL_OUT_STEREO,
             AudioFormat.ENCODING_PCM_16BIT,
-            minBuffer * 2,
+            bufferSize,
             AudioTrack.MODE_STREAM
         )
     }
 
-    /** Returns true if this audio packet should be skipped to catch up to video; sleeps briefly if early. */
+    /** Only applies explicit user-configured A/V sync offset so normal playback never stutters or drops audio. */
     private fun alignWithVideo(audioPtsUs: Long): Boolean {
+        if (syncOffsetUs == 0L) return false
         val videoPts = videoPtsProvider()
         if (videoPts <= 0L || audioPtsUs <= 0L) return false
         val targetPts = audioPtsUs + syncOffsetUs
         val deltaUs = targetPts - videoPts
-        // If audio and video clocks diverge by > 2s (e.g. decoder timestamp rebase), play audio rather than muting.
         if (kotlin.math.abs(deltaUs) > 2_000_000L) return false
         if (deltaUs < -SYNC_DROP_THRESHOLD_US) return true
         if (deltaUs > SYNC_WAIT_THRESHOLD_US) {
