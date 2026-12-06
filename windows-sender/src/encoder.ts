@@ -432,8 +432,12 @@ export async function startCapture(
     audioProcessor = null;
     audioSource?.disconnect();
     audioSource = null;
-    if (audioContext && audioContext.state !== "closed") await audioContext.close().catch(() => undefined);
+    const ctxToClose = audioContext;
     audioContext = null;
+    if (ctxToClose && ctxToClose.state !== "closed") {
+      // Do not let a slow AudioContext teardown block stopping or switching displays.
+      void ctxToClose.close().catch(() => undefined);
+    }
     videoTrack.removeEventListener("ended", handleCaptureEnded);
     releaseCapture();
   };
@@ -742,8 +746,11 @@ export async function startCapture(
       return stats;
     },
     stop: async (disconnect = true) => {
-      await stopInternal();
-      if (disconnect) await window.lancast.cast.disconnect();
+      try {
+        await stopInternal();
+      } finally {
+        if (disconnect) await window.lancast.cast.disconnect().catch(() => undefined);
+      }
     },
   };
 }

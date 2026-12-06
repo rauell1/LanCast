@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, safeStorage, session as electronSession, shell, Tray } from "electron";
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, powerMonitor, safeStorage, session as electronSession, shell, Tray } from "electron";
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { CastSession } from "./castSession";
@@ -11,7 +11,6 @@ import type { CastStatus, TrayCommand } from "../src/types";
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
-let isQuitting = false;
 const discovery = new ReceiverDiscovery();
 const captureController = new CaptureSourceController();
 let session: CastSession;
@@ -44,7 +43,7 @@ function refreshTrayMenu(): void {
   }
   items.push(
     { type: "separator" },
-    { label: "Quit", click: () => { isQuitting = true; app.quit(); } },
+    { label: "Quit", click: () => { app.quit(); } },
   );
   tray.setContextMenu(Menu.buildFromTemplate(items));
 }
@@ -88,12 +87,14 @@ function createWindow(): void {
   mainWindow.setMenuBarVisibility(false);
   mainWindow.once("ready-to-show", () => mainWindow?.show());
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-  mainWindow.on("minimize", () => { mainWindow?.hide(); });
-  mainWindow.on("close", (event) => {
-    if (!isQuitting) {
-      event.preventDefault();
-      mainWindow?.hide();
-    }
+  mainWindow.on("minimize", () => {
+    // Only hide to tray when actively casting; otherwise minimize normally to the taskbar.
+    if (trayState.casting && tray) mainWindow?.hide();
+  });
+  mainWindow.on("close", () => {
+    // Closing the window always stops casting and exits cleanly so sessions never get stuck in the background.
+    if (trayState.casting) sendTrayCommand("stop-casting");
+    void session?.disconnect();
   });
   const devUrl = process.env.VITE_DEV_SERVER_URL || "http://127.0.0.1:5173";
   if (!app.isPackaged) void mainWindow.loadURL(devUrl);
@@ -202,7 +203,7 @@ function registerIpc(): void {
         const launchError = await shell.openPath(filePath);
         if (launchError) throw new Error(`Could not launch update installer: ${launchError}`);
       }
-      setTimeout(() => { isQuitting = true; app.quit(); }, 450);
+      setTimeout(() => { app.quit(); }, 450);
     } else {
       const launchError = await shell.openPath(filePath);
       if (launchError) throw new Error(`Could not launch update: ${launchError}`);
@@ -240,6 +241,13 @@ app.whenReady().then(() => {
       if (trayState.casting) sendTrayCommand("toggle-pause");
     });
   } catch { /* Shortcut already claimed by another app. */ }
+  // Automatically stop casting when the laptop goes to sleep or the screen is locked.
+  powerMonitor.on("suspend", () => {
+    if (trayState.casting) sendTrayCommand("stop-casting");
+  });
+  powerMonitor.on("lock-screen", () => {
+    if (trayState.casting) sendTrayCommand("stop-casting");
+  });
   discovery.start((devices) => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("discovery:devices", devices);
   });
@@ -247,7 +255,6 @@ app.whenReady().then(() => {
 });
 
 app.on("before-quit", () => {
-  isQuitting = true;
   globalShortcut.unregisterAll();
   discovery.stop();
   void session?.disconnect();

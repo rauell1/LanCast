@@ -39,10 +39,10 @@ export function SourcePicker(props: Props) {
       </div>
 
       <div className="segmented-control" style={{ marginBottom: 12 }}>
-        <button className={tab === "screen" ? "active" : ""} onClick={() => setTab("screen")}>
+        <button className={tab === "screen" ? "active" : ""} onClick={() => { setTab("screen"); props.onRefresh(); }}>
           Displays ({screens.length})
         </button>
-        <button className={tab === "window" ? "active" : ""} onClick={() => setTab("window")}>
+        <button className={tab === "window" ? "active" : ""} onClick={() => { setTab("window"); props.onRefresh(); }}>
           App windows ({windows.length})
         </button>
       </div>

@@ -2,6 +2,16 @@
 
 All notable changes to LanCast are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.2.6]
+
+### Fixed
+- **Switching to secondary displays/windows while casting:** Releases the active Windows capture/loopback tracks cleanly before requesting the new display (eliminating Windows `getDisplayMedia` lock collisions and `prepare` race conditions), with non-blocking `AudioContext` teardown for fast switches.
+- **App windows filling the TV screen:** Upscales smaller app windows up to the target stream height, forces Android `SurfaceView` layout/size updates whenever dimensions change, and lets you cycle `Fit / Fill / 95% Safe` with TV remote Left/Right keys.
+- **Automatic session stopping:** Automatically stops casting when you close the LanCast window, lock Windows, or put the laptop to sleep; never hangs on `Stop casting`; and adds a dedicated topbar **Disconnect** button.
+
+### Improved
+- **Live preview auto-refresh:** Switching between **Displays** and **App windows** tabs automatically refreshes open windows and previews.
+
 ## [1.2.5]
 
 ### Fixed

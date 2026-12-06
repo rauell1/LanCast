@@ -131,6 +131,13 @@ fun CastSurfaceScreen(
                             onRemote(RemoteCommand.QUALITY_DOWN)
                         }
                     }
+                    AndroidKeyEvent.KEYCODE_DPAD_LEFT, AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        {
+                            showOverlay.value = true
+                            bumpOverlay()
+                            scaleMode.value = scaleMode.value.next()
+                        }
+                    }
                     AndroidKeyEvent.KEYCODE_VOLUME_MUTE, AndroidKeyEvent.KEYCODE_MUTE -> {
                         {
                             showOverlay.value = true
@@ -175,6 +182,10 @@ fun CastSurfaceScreen(
                         if (showOverlay.value) bumpOverlay()
                     }
                 }
+            },
+            update = { view ->
+                view.holder.setSizeFromLayout()
+                view.requestLayout()
             }
         )
         if (paused) {

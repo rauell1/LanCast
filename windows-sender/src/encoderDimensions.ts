@@ -19,6 +19,9 @@ export function calculateEncoderDimensions(
   if (!Number.isInteger(sourceWidth) || !Number.isInteger(sourceHeight) || sourceWidth <= 0 || sourceHeight <= 0) {
     throw new RangeError("Capture source has invalid dimensions");
   }
+  if (sourceWidth < 64 || sourceHeight < 64) {
+    throw new RangeError("Capture source cannot be scaled to a supported video frame size");
+  }
 
   const maxMacroblocks = maxHeight >= 2160
     ? 36_864
@@ -27,7 +30,8 @@ export function calculateEncoderDimensions(
       : maxHeight === 1080
         ? (fps === 60 ? 8_704 : 8_192)
         : (fps === 60 ? 5_120 : 3_600);
-  let scale = Math.min(1, maxHeight / sourceHeight, 4_096 / sourceWidth);
+  // Scale to fit the target resolution (including upscaling smaller app windows so TVs render them full-size).
+  let scale = Math.min(maxHeight / sourceHeight, 4_096 / sourceWidth, 2);
   const dimensionsAtScale = (value: number): EncoderDimensions => {
     const width = Math.max(2, Math.floor(sourceWidth * value / 2) * 2);
     const height = Math.max(2, Math.floor(sourceHeight * value / 2) * 2);

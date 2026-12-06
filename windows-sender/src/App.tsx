@@ -169,6 +169,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (swappingRef.current) return;
     let active = true;
     setCaptureReady(false);
     if (selectedSourceId) {
@@ -183,18 +184,18 @@ export default function App() {
     const previous = captureRef.current;
     if (!previous || !statusRef.current.paired || swappingRef.current || !nextSourceId) return;
     swappingRef.current = true;
+    setNotice("Switching screen…");
     try {
       const wasPaused = previous.paused;
-      // Make-before-break: prepare & warm up the new capture while the old stream keeps feeding the TV.
+      // Release the previous Windows capture/loopback tracks first so getDisplayMedia never collides on Windows.
+      captureRef.current = null;
+      await previous.stop(false);
       await window.lancast.capture.prepare(nextSourceId, nextSettings.systemAudio);
+      setCaptureReady(true);
       const stream = await startCapture(
         nextSettings,
         statusRef.current.codecs,
         statusRef.current.audioCodecs,
-        async () => {
-          captureRef.current = null;
-          await previous.stop(false);
-        },
       );
       if (wasPaused) stream.pause();
       captureRef.current = stream;
@@ -205,8 +206,16 @@ export default function App() {
       setAudioActive(stream.audioAvailable);
       setActivePipeline(stream.capturePipeline === "direct" ? "Direct GPU TrackProcessor" : "Video fallback");
       setPaused(stream.paused);
+      setNotice("");
     } catch (error) {
-      setNotice(`Could not apply live stream change: ${messageOf(error)}`);
+      setCasting(false);
+      setLiveBitrate(null);
+      setActiveCodec(null);
+      setActiveAudioCodec(null);
+      setAudioActive(false);
+      setAudioLevel(0);
+      setActivePipeline(null);
+      setNotice(`Could not switch source: ${messageOf(error)}`);
     } finally {
       swappingRef.current = false;
     }
@@ -532,7 +541,12 @@ export default function App() {
           <div className="brand-mark"><svg viewBox="0 0 36 36" aria-hidden="true"><rect x="2" y="2" width="32" height="32" rx="10" /><path d="M15 10v16l12-8z" /></svg></div>
           <div><div className="brand-name">LanCast</div><div className="brand-subtitle">LOCAL SCREEN CASTING</div></div>
         </div>
-        <div className="topbar-center"><span className={`status-pill ${status.paired ? "good" : status.connected || status.reconnecting ? "waiting" : ""}`}><span className="status-light" />{status.paired ? `Connected${pairedDeviceName ? ` · ${pairedDeviceName}` : ""}` : status.reconnecting ? "Reconnecting" : status.connected ? "Pairing with TV" : "Not connected"}</span></div>
+        <div className="topbar-center" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <span className={`status-pill ${status.paired ? "good" : status.connected || status.reconnecting ? "waiting" : ""}`}><span className="status-light" />{status.paired ? `Connected${pairedDeviceName ? ` · ${pairedDeviceName}` : ""}` : status.reconnecting ? "Reconnecting" : status.connected ? "Pairing with TV" : "Not connected"}</span>
+          {(status.connected || status.reconnecting) && (
+            <button className="button button-quiet small-button" onClick={() => void stopCasting()}>Disconnect</button>
+          )}
+        </div>
         <div className="topbar-actions">
           <span className="privacy-indicator"><span>●</span> {status.paired ? "Encrypted local connection" : "Local connection"}</span>
           <button className="button button-quiet small-button" onClick={() => void checkUpdates()} disabled={checkingUpdate}>{checkingUpdate ? "Checking…" : "Check updates"}</button>
