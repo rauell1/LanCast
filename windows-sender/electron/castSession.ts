@@ -4,6 +4,7 @@ import {
   CONTROL_ACTIONS,
   concatBytes,
   encodePacket,
+  FLAG_KEY_FRAME,
   FLAG_WINDOWS_ORIGIN_PING,
   MESSAGE,
   parsePackets,
@@ -50,6 +51,11 @@ interface Attempt {
 const RECONNECT_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 8_000, 8_000];
 const HANDSHAKE_TIMEOUT_MS = 15_000;
 const MAX_BUFFERED_BYTES = 4 * 1024 * 1024;
+const TARGET_SOCKET_QUEUE_MS = 150;
+const MIN_VIDEO_QUEUE_BYTES = 128 * 1024;
+const MAX_VIDEO_QUEUE_BYTES = 2 * 1024 * 1024;
+const VIDEO_FRAGMENT_THRESHOLD = 48 * 1024;
+const VIDEO_FRAGMENT_SLICE = 32 * 1024;
 const KNOWN_CODECS: VideoCodecName[] = ["h264", "h265", "av1"];
 const KNOWN_AUDIO_CODECS: AudioCodecName[] = ["opus", "pcm_s16le"];
 
@@ -59,6 +65,7 @@ const idleStatus = (message: string): CastStatus => ({
   message,
   latencyMs: null,
   backPressure: false,
+  socketBufferedBytes: 0,
   reconnecting: false,
   epoch: 0,
   receiverId: null,
@@ -78,6 +85,9 @@ export class CastSession {
   private reconnectIndex = 0;
   private lastOptions: ConnectOptions | null = null;
   private epoch = 0;
+  private activeBitrateBps = 14_000_000;
+  private droppingVideoUntilKeyFrame = false;
+  private receiverSupportsFragments = false;
   private readonly pingTracker = new PingTracker();
   private status: CastStatus = idleStatus("Not connected");
 
@@ -115,17 +125,71 @@ export class CastSession {
     return this.open(normalized);
   }
 
-  /** Sends an encrypted media/control packet. Returns false when the packet was dropped. */
+  /** Computes the time-bounded video queue limit (~150 ms of media at the active bitrate). */
+  private videoQueueLimitBytes(): number {
+    const byTime = Math.round((this.activeBitrateBps / 8) * (TARGET_SOCKET_QUEUE_MS / 1_000));
+    return Math.min(MAX_VIDEO_QUEUE_BYTES, Math.max(MIN_VIDEO_QUEUE_BYTES, byTime));
+  }
+
+  /** Sends an encrypted media/control packet. Audio and control packets are never dropped. */
   send(type: number, flags: number, timestampUs: number, payload: Uint8Array): boolean {
     const socket = this.attempt?.socket;
     if (!socket || !this.isPaired || socket.destroyed || !this.sendCipher) return false;
-    if (socket.writableLength > MAX_BUFFERED_BYTES) {
-      if (!this.status.backPressure) this.update({ ...this.status, backPressure: true });
-      return false;
+    if (type === MESSAGE.CONFIG) {
+      this.droppingVideoUntilKeyFrame = false;
+      try {
+        const cfg = JSON.parse(new TextDecoder().decode(payload)) as { bitrateMbps?: number };
+        if (typeof cfg.bitrateMbps === "number" && Number.isFinite(cfg.bitrateMbps) && cfg.bitrateMbps > 0) {
+          this.activeBitrateBps = Math.round(cfg.bitrateMbps * 1_000_000);
+        }
+      } catch { /* Ignore */ }
+    }
+    const buffered = socket.writableLength;
+    if (type === MESSAGE.VIDEO) {
+      const isKey = (flags & FLAG_KEY_FRAME) !== 0;
+      const limit = this.videoQueueLimitBytes();
+      if (this.droppingVideoUntilKeyFrame && !isKey) {
+        this.status.socketBufferedBytes = buffered;
+        return false;
+      }
+      if (buffered > limit) {
+        this.droppingVideoUntilKeyFrame = true;
+        if (!this.status.backPressure || this.status.socketBufferedBytes !== buffered) {
+          this.update({ ...this.status, backPressure: true, socketBufferedBytes: buffered });
+        }
+        return false;
+      }
+      if (isKey) this.droppingVideoUntilKeyFrame = false;
+      // Fragment large video frames into 32 KiB slices when the TV supports VIDEO_FRAGMENT so audio/control never stalls behind keyframes.
+      if (this.receiverSupportsFragments && payload.byteLength > VIDEO_FRAGMENT_THRESHOLD) {
+        const fragCount = Math.ceil(payload.byteLength / VIDEO_FRAGMENT_SLICE);
+        let acceptedAll = true;
+        for (let i = 0; i < fragCount; i++) {
+          const start = i * VIDEO_FRAGMENT_SLICE;
+          const end = Math.min(payload.byteLength, start + VIDEO_FRAGMENT_SLICE);
+          const slice = new Uint8Array(4 + (end - start));
+          slice[0] = (i >> 8) & 0xff;
+          slice[1] = i & 0xff;
+          slice[2] = (fragCount >> 8) & 0xff;
+          slice[3] = fragCount & 0xff;
+          slice.set(payload.subarray(start, end), 4);
+          if (!socket.write(Buffer.from(this.sendCipher.seal(MESSAGE.VIDEO_FRAGMENT, flags, timestampUs, slice)))) {
+            acceptedAll = false;
+          }
+        }
+        const nextBuffered = socket.writableLength;
+        if (!acceptedAll && !this.status.backPressure) this.update({ ...this.status, backPressure: true, socketBufferedBytes: nextBuffered });
+        else if (acceptedAll && this.status.backPressure && nextBuffered < limit * 0.5) this.update({ ...this.status, backPressure: false, socketBufferedBytes: nextBuffered });
+        else this.status.socketBufferedBytes = nextBuffered;
+        return acceptedAll;
+      }
     }
     const accepted = socket.write(Buffer.from(this.sendCipher.seal(type, flags, timestampUs, payload)));
-    if (!accepted && !this.status.backPressure) this.update({ ...this.status, backPressure: true });
-    else if (accepted && this.status.backPressure && socket.writableLength < 512 * 1024) this.update({ ...this.status, backPressure: false });
+    const nextBuffered = socket.writableLength;
+    const limit = this.videoQueueLimitBytes();
+    if (!accepted && !this.status.backPressure) this.update({ ...this.status, backPressure: true, socketBufferedBytes: nextBuffered });
+    else if (accepted && this.status.backPressure && nextBuffered < limit * 0.5) this.update({ ...this.status, backPressure: false, socketBufferedBytes: nextBuffered });
+    else this.status.socketBufferedBytes = nextBuffered;
     return accepted;
   }
 
@@ -303,6 +367,7 @@ export class CastSession {
     const audioCodecs = Array.isArray(value.audioCodecs)
       ? KNOWN_AUDIO_CODECS.filter((codec) => (value.audioCodecs as unknown[]).includes(codec))
       : (["pcm_s16le"] as AudioCodecName[]);
+    this.receiverSupportsFragments = Array.isArray(value.features) && (value.features as unknown[]).includes("fragments");
     const tvTrustsUs = value.trusted === true;
     const token = this.trust.token(receiverId);
     if (!tvTrustsUs && token) this.trust.forget(receiverId);
@@ -365,6 +430,7 @@ export class CastSession {
       message: "Paired with receiver",
       latencyMs: null,
       backPressure: false,
+      socketBufferedBytes: 0,
       reconnecting: false,
       epoch: this.epoch,
       receiverId: attempt.info.receiverId,
@@ -396,7 +462,9 @@ export class CastSession {
         if (payload.byteLength !== 0 || (packet.flags !== 0 && packet.flags !== FLAG_WINDOWS_ORIGIN_PING)) throw new Error("Receiver sent an invalid PONG packet.");
         if (packet.flags === FLAG_WINDOWS_ORIGIN_PING) {
           const latencyMs = this.pingTracker.complete(packet.timestampUs);
-          if (latencyMs !== null) this.update({ ...this.status, latencyMs });
+          if (latencyMs !== null) {
+            this.update({ ...this.status, latencyMs, socketBufferedBytes: attempt.socket.writableLength });
+          }
         }
         return;
       }
@@ -404,6 +472,23 @@ export class CastSession {
         if (packet.flags !== 0) throw new Error("Receiver sent an invalid control packet.");
         const action = parseJson(payload).action;
         if (typeof action === "string" && (CONTROL_ACTIONS as readonly string[]).includes(action)) this.onControl(action as ControlAction);
+        return;
+      }
+      case MESSAGE.STATS: {
+        if (packet.flags !== 0) return;
+        const stats = parseJson(payload);
+        this.update({
+          ...this.status,
+          socketBufferedBytes: attempt.socket.writableLength,
+          tvStats: {
+            p95JitterMs: Number(stats.p95JitterMs) || 0,
+            decodeMs: Number(stats.decodeMs) || 0,
+            videoQueueDepth: Number(stats.videoQueueDepth) || 0,
+            audioBufferMs: Number(stats.audioBufferMs) || 0,
+            audioUnderruns: Number(stats.audioUnderruns) || 0,
+            droppedFrames: Number(stats.droppedFrames) || 0,
+          },
+        });
         return;
       }
       case MESSAGE.DISCONNECT:

@@ -55,6 +55,12 @@ private data class ReceiverUiState(
     val latencyMs: Double? = null,
     val decodeMs: Double = 0.0,
     val droppedFrames: Long = 0L,
+    val p95JitterMs: Double = 0.0,
+    val videoQueueDepth: Int = 0,
+    val audioBufferMs: Int = 0,
+    val audioUnderruns: Int = 0,
+    val measuredAvOffsetMs: Double? = null,
+    val frameIntervalsMs: List<Float> = emptyList(),
     val muted: Boolean = false,
     val paused: Boolean = false,
     val syncOffsetMs: Int = 0,
@@ -95,11 +101,12 @@ class MainActivity : ComponentActivity() {
         val initialName = PreferencesTrustedSenderStore.receiverName(this)
         val codecs = HardwareVideoDecoder.supportedCodecs()
         val audioCodecs = AudioStreamPlayer.supportedAudioCodecs()
+        audioPlayer = AudioStreamPlayer()
         videoDecoder = HardwareVideoDecoder(
             onError = { message -> runOnUiThread { uiState = uiState.copy(status = "Video decoder: $message") } },
-            onNeedKeyFrame = { if (::receiver.isInitialized) receiver.sendControl("keyframe") }
+            onNeedKeyFrame = { if (::receiver.isInitialized) receiver.sendControl("keyframe") },
+            masterClockOffsetNsProvider = { audioPlayer.masterClockOffsetNs() }
         )
-        audioPlayer = AudioStreamPlayer(videoPtsProvider = { videoDecoder.lastRenderedPtsUs })
         uiState = uiState.copy(
             deviceName = initialName,
             ipAddress = localIpv4(),
@@ -140,6 +147,7 @@ class MainActivity : ComponentActivity() {
             onConfig = { config ->
                 val width = config.optInt("width")
                 val height = config.optInt("height")
+                val fps = config.optInt("fps", 60)
                 val codec = config.optString("videoCodec", "h264")
                 val audioCodec = config.optString("audioCodec", AudioStreamPlayer.CODEC_PCM)
                 val label = when (codec) {
@@ -149,16 +157,17 @@ class MainActivity : ComponentActivity() {
                 }
                 val aLabel = if (audioCodec == AudioStreamPlayer.CODEC_OPUS) "Opus" else "PCM"
                 runOnUiThread {
+                    matchDisplayRefreshRate(fps)
                     uiState = uiState.copy(
                         width = width,
                         height = height,
                         codecLabel = label,
                         audioLabel = aLabel,
                         paused = false,
-                        status = "Receiving ${width}×$height $label · $aLabel"
+                        status = "Receiving ${width}x$height $label @ ${fps}Hz · $aLabel"
                     )
                 }
-                videoDecoder.configure(width, height, codec)
+                videoDecoder.configure(width, height, codec, fps)
                 try {
                     audioPlayer.setSyncOffsetMs(uiState.syncOffsetMs)
                     audioPlayer.start(audioCodec)
@@ -169,12 +178,23 @@ class MainActivity : ComponentActivity() {
             onVideo = { bytes, timestampUs, keyFrame -> videoDecoder.queueFrame(bytes, timestampUs, keyFrame) },
             onAudio = { bytes, timestampUs -> audioPlayer.enqueue(bytes, timestampUs) },
             onStats = { fps, bitrate ->
+                val vPts = videoDecoder.lastRenderedPtsUs
+                val aPts = audioPlayer.lastAudioPtsUs
+                val avOffset = if (vPts > 0L && aPts > 0L) (aPts - vPts) / 1_000.0 else null
+                val intervals = videoDecoder.snapshotFrameIntervals()
+                val jitter = videoDecoder.p95JitterMs()
                 runOnUiThread {
                     uiState = uiState.copy(
                         fps = fps,
                         bitrateMbps = bitrate,
                         decodeMs = videoDecoder.avgDecodeMs,
-                        droppedFrames = videoDecoder.droppedFrames
+                        droppedFrames = videoDecoder.droppedFrames,
+                        p95JitterMs = jitter,
+                        videoQueueDepth = videoDecoder.queueDepth,
+                        audioBufferMs = audioPlayer.bufferedMs,
+                        audioUnderruns = audioPlayer.underrunCount,
+                        measuredAvOffsetMs = avOffset,
+                        frameIntervalsMs = intervals
                     )
                 }
             },
@@ -184,6 +204,15 @@ class MainActivity : ComponentActivity() {
                     if (action == "pause") uiState = uiState.copy(paused = true)
                     else if (action == "resume") uiState = uiState.copy(paused = false)
                 }
+            },
+            receiverTelemetryProvider = {
+                org.json.JSONObject()
+                    .put("p95JitterMs", videoDecoder.p95JitterMs())
+                    .put("decodeMs", videoDecoder.avgDecodeMs)
+                    .put("videoQueueDepth", videoDecoder.queueDepth)
+                    .put("audioBufferMs", audioPlayer.bufferedMs)
+                    .put("audioUnderruns", audioPlayer.underrunCount)
+                    .put("droppedFrames", videoDecoder.droppedFrames)
             }
         )
         broadcaster = NsdBroadcaster(this, receiverId, deviceNameProvider = { uiState.deviceName }) { message ->
@@ -217,6 +246,12 @@ class MainActivity : ComponentActivity() {
                         latencyMs = uiState.latencyMs,
                         decodeMs = uiState.decodeMs,
                         droppedFrames = uiState.droppedFrames,
+                        p95JitterMs = uiState.p95JitterMs,
+                        videoQueueDepth = uiState.videoQueueDepth,
+                        audioBufferMs = uiState.audioBufferMs,
+                        audioUnderruns = uiState.audioUnderruns,
+                        measuredAvOffsetMs = uiState.measuredAvOffsetMs,
+                        frameIntervalsMs = uiState.frameIntervalsMs,
                         status = uiState.status,
                         codecLabel = uiState.codecLabel,
                         audioLabel = uiState.audioLabel,
@@ -235,6 +270,7 @@ class MainActivity : ComponentActivity() {
                             uiState = uiState.copy(syncOffsetMs = next)
                             audioPlayer.setSyncOffsetMs(next)
                         },
+                        onExportLog = { exportTvPerfLog() },
                         onDisconnect = { receiver.disconnectCurrent() },
                         modifier = Modifier.fillMaxSize()
                     )
@@ -279,6 +315,25 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun matchDisplayRefreshRate(targetFps: Int) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        try {
+            @Suppress("DEPRECATION")
+            val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display else windowManager.defaultDisplay
+            val modes = activeDisplay?.supportedModes ?: return
+            val current = activeDisplay.mode
+            val desired = if (targetFps <= 30) 60f else targetFps.toFloat()
+            val best = modes
+                .filter { it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight }
+                .minByOrNull { kotlin.math.abs(it.refreshRate - desired) }
+            if (best != null && best.modeId != current.modeId && kotlin.math.abs(best.refreshRate - desired) < 2.5f) {
+                val attrs = window.attributes
+                attrs.preferredDisplayModeId = best.modeId
+                window.attributes = attrs
+            }
+        } catch (_: Exception) { }
+    }
+
     private fun enableImmersiveFullscreen() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         val controller = WindowInsetsControllerCompat(window, window.decorView)
@@ -310,6 +365,33 @@ class MainActivity : ComponentActivity() {
             if (uiState.ipAddress != ip || uiState.networkName != net) {
                 uiState = uiState.copy(ipAddress = ip, networkName = net)
             }
+        }
+    }
+
+    private fun exportTvPerfLog() {
+        try {
+            val file = java.io.File(cacheDir, "lancast-tv-perf.json")
+            val json = org.json.JSONObject()
+                .put("exportedAtMs", System.currentTimeMillis())
+                .put("role", "receiver")
+                .put("width", uiState.width)
+                .put("height", uiState.height)
+                .put("codec", uiState.codecLabel)
+                .put("audioCodec", uiState.audioLabel)
+                .put("fps", uiState.fps)
+                .put("bitrateMbps", uiState.bitrateMbps)
+                .put("latencyMs", uiState.latencyMs)
+                .put("decodeMs", uiState.decodeMs)
+                .put("p95JitterMs", uiState.p95JitterMs)
+                .put("videoQueueDepth", uiState.videoQueueDepth)
+                .put("audioBufferMs", uiState.audioBufferMs)
+                .put("audioUnderruns", uiState.audioUnderruns)
+                .put("measuredAvOffsetMs", uiState.measuredAvOffsetMs)
+                .put("droppedFrames", uiState.droppedFrames)
+            file.writeText(json.toString(2))
+            uiState = uiState.copy(status = "Saved performance log to ${file.name}")
+        } catch (_: Exception) {
+            uiState = uiState.copy(status = "Could not export performance log")
         }
     }
 

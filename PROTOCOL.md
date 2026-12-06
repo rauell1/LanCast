@@ -33,7 +33,7 @@ An individual payload is capped at 8 MiB. After decryption the receiver applies 
 | Type | Name | Direction | Sent | Payload |
 | ---: | --- | --- | --- | --- |
 | 1 | `HELLO` | PC to TV | clear | JSON `{protocol: 2, senderId, senderName}` |
-| 11 | `PAIR_INFO` | TV to PC | clear | JSON `{receiverId, receiverName, trusted, pinLocked, codecs, audioCodecs?}` |
+| 11 | `PAIR_INFO` | TV to PC | clear | JSON `{receiverId, receiverName, trusted, pinLocked, codecs, audioCodecs?, features?}` |
 | 12 | `PAKE` | PC to TV | clear | JSON `{auth: "pin" or "token", share, remember}` |
 | 13 | `PAKE_REPLY` | TV to PC | clear | JSON `{share}` |
 | 14 | `CONFIRM` | PC to TV | clear | JSON `{confirm}` (the sender's key confirmation MAC) |
@@ -46,11 +46,13 @@ An individual payload is capped at 8 MiB. After decryption the receiver applies 
 | 8 | `PONG` | both | sealed | Empty; timestamp and flags echoed unchanged |
 | 9 | `DISCONNECT` | both | sealed | Empty; the session is ending on purpose, so do not reconnect |
 | 10 | `ERROR` | TV to PC | sealed | UTF-8 error text |
-| 15 | `CONTROL` | both | sealed | JSON `{action}`: `pause`, `resume`, `quality-up`, `quality-down` or `keyframe` (PC→TV `pause`/`resume` toggles the TV Privacy Shield) |
+| 15 | `CONTROL` | both | sealed | JSON `{action}`: `pause`, `resume`, `quality-up`, `quality-down` or `keyframe` (PC to TV `pause`/`resume` toggles the TV Privacy Shield) |
+| 16 | `STATS` | TV to PC | sealed | JSON `{p95JitterMs, decodeMs, videoQueueDepth, audioBufferMs, audioUnderruns, droppedFrames}` sent every 500 ms for closed-loop adaptive quality |
+| 17 | `VIDEO_FRAGMENT` | PC to TV | sealed | 4-byte big-endian header `[uint16 index, uint16 count]` followed by a slice of a large video frame so audio and control packets interleave between slices |
 
 <div align="justify">
 
-A `CONFIG` payload contains `width`, `height`, `videoCodec` (`h264`, `h265`, or `av1`, and only a codec the TV listed in `PAIR_INFO`), `audioCodec` (`opus` or `pcm_s16le`, matching the TV's `audioCodecs` list; defaults to `pcm_s16le` for 1.1.0 peers), `audioSampleRate` (48000), `audioChannels` (2), `fps` (30, 60, or 120), `bitrateMbps` (2 to 50) and `systemAudio`. Width and height must be even and between 64 and 4096. Parameter sets travel in the encoder's Annex-B keyframes. The sender resends `CONFIG` after a reconnect and may send it again at any time (for example on live resolution, FPS, or source switches); the TV restarts its decoder when the size or codec changes.
+A `CONFIG` payload contains `width`, `height`, `videoCodec` (`h264`, `h265`, or `av1`, and only a codec the TV listed in `PAIR_INFO`), `audioCodec` (`opus` or `pcm_s16le`, matching the TV's `audioCodecs` list; defaults to `pcm_s16le` for 1.1.0 peers), `audioSampleRate` (48000), `audioChannels` (2), `fps` (30, 60, or 120), `bitrateMbps` (2 to 100) and `systemAudio`. Width and height must be even and between 64 and 4096. Parameter sets travel in the encoder's Annex-B keyframes. The sender resends `CONFIG` after a reconnect and may send it again at any time (for example on live resolution, FPS, or source switches); the TV restarts its decoder when the size or codec changes.
 
 </div>
 

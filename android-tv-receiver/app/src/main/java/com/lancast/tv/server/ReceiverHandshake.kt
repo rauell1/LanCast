@@ -56,7 +56,8 @@ class ReceiverHandshake(
             .put("trusted", knownToken != null)
             .put("pinLocked", pinManager.isLocked())
             .put("codecs", JSONArray(codecs))
-            .put("audioCodecs", JSONArray(audioCodecs)))
+            .put("audioCodecs", JSONArray(audioCodecs))
+            .put("features", JSONArray(listOf("stats", "fragments"))))
         if (senderId == "lancast-scan-00000001") throw ProbeCompleted()
 
         val pake = expect(input, CastProtocol.Type.PAKE, output)

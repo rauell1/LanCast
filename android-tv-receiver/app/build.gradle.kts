@@ -12,8 +12,8 @@ android {
         applicationId = "com.lancast.tv"
         minSdk = 22
         targetSdk = 35
-        versionCode = providers.gradleProperty("lancastVersionCode").orNull?.toIntOrNull() ?: 10209
-        versionName = providers.gradleProperty("lancastVersionName").orNull ?: "1.2.9"
+        versionCode = providers.gradleProperty("lancastVersionCode").orNull?.toIntOrNull() ?: 10300
+        versionName = providers.gradleProperty("lancastVersionName").orNull ?: "1.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "GITHUB_REPOSITORY", "\"rauell1/LanCast\"")
     }

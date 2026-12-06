@@ -30,6 +30,8 @@ export const MESSAGE = {
   PAKE_REPLY: 13,
   CONFIRM: 14,
   CONTROL: 15,
+  STATS: 16,
+  VIDEO_FRAGMENT: 17,
 } as const;
 
 /** Remote-control actions the TV may ask the sender to perform. */

@@ -2,6 +2,14 @@
 
 All notable changes to LanCast are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.3.0]
+
+### Smooth Video & Audio Pipeline
+- **Zero-throttling & paced capture:** Enabled `backgroundThrottling: false` on the sender window, added capture-timestamp `FramePacer`, long GOP keyframe policy (no periodic 2-second spikes), bitrate reconfiguration without forcing keyframes, H.264 High profile preference (`avc1.6400xx`), and `MessageChannelMain` `MessagePort` zero-copy media IPC.
+- **Async Android TV decoder & paced rendering:** Switched `HardwareVideoDecoder` to asynchronous `MediaCodec.Callback` on a display-priority `HandlerThread` (API 23+, keeping API 22 sync fallback), added `VideoFramePacer` adaptive jitter buffer with `releaseOutputBuffer(index, renderTimeNs)`, GOP-safe overflow flushing, `Surface.setFrameRate()` + `preferredDisplayModeId` refresh-rate matching, BT.709 color signaling, and `WifiLock` (`WIFI_MODE_FULL_LOW_LATENCY`).
+- **Audio master clock & closed-loop adaptive quality:** Elevated `AudioStreamPlayer` to `THREAD_PRIORITY_URGENT_AUDIO` without blocking sleeps, added TV-to-PC `STATS` feedback (every 500 ms), `VIDEO_FRAGMENT` 32 KiB slicing so audio never stalls behind keyframes, time-bounded video send queue (~150 ms) that never drops audio, and 100 Mbps ceiling for USB/Ethernet.
+- **Measurement & GitHub Pages:** Added Phase 0 TV frame-interval graph, sender stats panel, built-in A/V test pattern, secret-free JSON performance log export, TCP network impairment test harness, and a static GitHub Pages download site in `docs/index.html`.
+
 ## [1.2.9]
 
 ### Fixed
