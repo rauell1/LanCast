@@ -1,7 +1,8 @@
 import { FLAG_KEY_FRAME, MESSAGE } from "../shared/protocol";
 import { audioCodecCandidates, codecCandidates, codecString } from "./codecs";
 import { calculateEncoderDimensions } from "./encoderDimensions";
-import type { AudioCodecName, StreamSettings, VideoCodecName } from "./types";
+import { createTestPatternStream, type TestPatternHandle } from "./testPattern";
+import { TEST_PATTERN_SOURCE_ID, type AudioCodecName, type StreamSettings, type VideoCodecName } from "./types";
 
 interface EncodedChunkLike {
   readonly type: "key" | "delta";
@@ -131,7 +132,17 @@ class LanCastAudioWorklet extends AudioWorkletProcessor {
 registerProcessor("lancast-audio-worklet", LanCastAudioWorklet);
 `;
 
-export interface CaptureStats { sentFrames: number; droppedFrames: number }
+export interface CaptureStats {
+  sentFrames: number;
+  droppedFrames: number;
+  captureFrames: number;
+  encodeMs: number;
+  encoderQueue: number;
+  audioPackets: number;
+  droppedByEncoderQueue: number;
+  droppedByPendingIpc: number;
+  droppedByBackPressure: number;
+}
 
 export interface CaptureSession {
   audioAvailable: boolean;
@@ -173,17 +184,28 @@ export async function startCapture(
   receiverCodecs: readonly VideoCodecName[] = ["h264"],
   receiverAudioCodecs: readonly AudioCodecName[] = ["pcm_s16le"],
   onBeforeSendConfig?: () => Promise<void> | void,
+  sourceId?: string,
 ): Promise<CaptureSession> {
   const maxHeight = settings.resolution;
-  const stream = await navigator.mediaDevices.getDisplayMedia({
-    video: {
-      frameRate: { ideal: settings.fps, max: settings.fps },
-      height: { ideal: maxHeight },
-      width: { ideal: Math.round(maxHeight * 16 / 9) },
-    },
-    audio: settings.systemAudio,
-  });
-  const releaseTracks = () => stream.getTracks().forEach((track) => track.stop());
+  let patternHandle: TestPatternHandle | null = null;
+  const stream = sourceId === TEST_PATTERN_SOURCE_ID
+    ? (patternHandle = createTestPatternStream(Math.round(maxHeight * 16 / 9), maxHeight, settings.fps, settings.systemAudio)).stream
+    : await navigator.mediaDevices.getDisplayMedia({
+      video: {
+        frameRate: { ideal: settings.fps, max: settings.fps },
+        height: { ideal: maxHeight },
+        width: { ideal: Math.round(maxHeight * 16 / 9) },
+      },
+      audio: settings.systemAudio,
+    });
+  const releaseTracks = () => {
+    if (patternHandle) {
+      patternHandle.stop();
+      patternHandle = null;
+    } else {
+      stream.getTracks().forEach((track) => track.stop());
+    }
+  };
   const videoTrack = stream.getVideoTracks()[0];
   if (!videoTrack) {
     releaseTracks();
@@ -345,6 +367,13 @@ export async function startCapture(
   let forceKeyFrame = false;
   let sentFrames = 0;
   let droppedFrames = 0;
+  let captureFrames = 0;
+  let audioPackets = 0;
+  let droppedByEncoderQueue = 0;
+  let droppedByPendingIpc = 0;
+  let droppedByBackPressure = 0;
+  let encodeMsEma = 0;
+  const encodeStartMs = new Map<number, number>();
   let pendingVideo = 0;
   let pendingAudio = 0;
   let frameCount = 0;
@@ -371,6 +400,7 @@ export async function startCapture(
     if (kind === "video") {
       if (pendingVideo >= 3) {
         droppedFrames++;
+        droppedByPendingIpc++;
         if (flags & FLAG_KEY_FRAME) forceKeyFrame = true;
         return;
       }
@@ -385,8 +415,11 @@ export async function startCapture(
         if (accepted) sentFrames++;
         else {
           droppedFrames++;
+          droppedByBackPressure++;
           forceKeyFrame = true;
         }
+      } else if (accepted) {
+        audioPackets++;
       }
     }
     catch { /* A network close is surfaced by CastSession status. */ }
@@ -404,6 +437,12 @@ export async function startCapture(
   const createAndConfigureEncoder = (config: EncoderConfigLike): EncoderLike => {
     const enc = new Encoder({
       output: (chunk) => {
+        const started = encodeStartMs.get(chunk.timestamp);
+        if (started !== undefined) {
+          encodeStartMs.delete(chunk.timestamp);
+          const dur = Math.max(0, performance.now() - started);
+          encodeMsEma = encodeMsEma === 0 ? dur : encodeMsEma * 0.85 + dur * 0.15;
+        }
         const bytes = new Uint8Array(chunk.byteLength);
         chunk.copyTo(bytes);
         void send(MESSAGE.VIDEO, chunk.type === "key" ? FLAG_KEY_FRAME : 0, chunk.timestamp, bytes, "video");
@@ -474,19 +513,32 @@ export async function startCapture(
     releaseCapture();
   };
 
+  const recordEncodeStart = (timestampUs: number) => {
+    if (encodeStartMs.size > 32) encodeStartMs.clear();
+    encodeStartMs.set(timestampUs, performance.now());
+  };
+
   const encodeOneFrame = (rawFrame: FrameLike, width: number, height: number) => {
     const now = performance.now();
-    if (paused || now - lastVideoTime < frameIntervalMs * 0.85 || (encoder.encodeQueueSize ?? 0) >= MAX_ENCODER_QUEUE) {
+    if (paused || now - lastVideoTime < frameIntervalMs * 0.85) {
+      rawFrame.close();
+      return;
+    }
+    if ((encoder.encodeQueueSize ?? 0) >= MAX_ENCODER_QUEUE) {
+      droppedFrames++;
+      droppedByEncoderQueue++;
       rawFrame.close();
       return;
     }
     lastVideoTime = now;
+    captureFrames++;
     const timestampUs = Math.round(now * 1_000);
     const keyFrame = forceKeyFrame || frameCount === 0 || frameCount % Math.max(settings.fps * 2, 1) === 0;
     try {
       if (width === frameWidth && height === frameHeight) {
         const wrapped = new Frame(rawFrame, { timestamp: timestampUs });
         try {
+          recordEncodeStart(timestampUs);
           encoder.encode(wrapped, { keyFrame });
           if (keyFrame) forceKeyFrame = false;
           frameCount++;
@@ -500,6 +552,7 @@ export async function startCapture(
           ctx.drawImage(rawFrame as unknown as CanvasImageSource, 0, 0, frameWidth, frameHeight);
           const scaled = new Frame(canvas, { timestamp: timestampUs });
           try {
+            recordEncodeStart(timestampUs);
             encoder.encode(scaled, { keyFrame });
             if (keyFrame) forceKeyFrame = false;
             frameCount++;
@@ -536,27 +589,34 @@ export async function startCapture(
   const drawAndEncode = (timestamp: number) => {
     if (stopped || !video) return;
     const now = performance.now();
-    if (!paused && now - lastVideoTime >= frameIntervalMs && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && (encoder.encodeQueueSize ?? 0) < MAX_ENCODER_QUEUE) {
-      lastVideoTime = now;
-      try {
-        const timestampUs = Math.round(now * 1_000);
-        let frameSource: CanvasImageSource = video;
-        if (video.videoWidth !== frameWidth || video.videoHeight !== frameHeight) {
-          const ctx = getCanvasContext();
-          if (ctx && canvas) {
-            ctx.drawImage(video, 0, 0, frameWidth, frameHeight);
-            frameSource = canvas;
-          }
-        }
-        const frame = new Frame(frameSource, { timestamp: timestampUs });
-        const keyFrame = forceKeyFrame || frameCount === 0 || frameCount % Math.max(settings.fps * 2, 1) === 0;
+    if (!paused && now - lastVideoTime >= frameIntervalMs && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+      if ((encoder.encodeQueueSize ?? 0) >= MAX_ENCODER_QUEUE) {
+        droppedFrames++;
+        droppedByEncoderQueue++;
+      } else {
+        lastVideoTime = now;
+        captureFrames++;
         try {
-          encoder.encode(frame, { keyFrame });
-          if (keyFrame) forceKeyFrame = false;
-          frameCount++;
-        } finally { frame.close(); }
-      } catch (error) {
-        console.error("LanCast frame capture error", error);
+          const timestampUs = Math.round(now * 1_000);
+          let frameSource: CanvasImageSource = video;
+          if (video.videoWidth !== frameWidth || video.videoHeight !== frameHeight) {
+            const ctx = getCanvasContext();
+            if (ctx && canvas) {
+              ctx.drawImage(video, 0, 0, frameWidth, frameHeight);
+              frameSource = canvas;
+            }
+          }
+          const frame = new Frame(frameSource, { timestamp: timestampUs });
+          const keyFrame = forceKeyFrame || frameCount === 0 || frameCount % Math.max(settings.fps * 2, 1) === 0;
+          try {
+            recordEncodeStart(timestampUs);
+            encoder.encode(frame, { keyFrame });
+            if (keyFrame) forceKeyFrame = false;
+            frameCount++;
+          } finally { frame.close(); }
+        } catch (error) {
+          console.error("LanCast frame capture error", error);
+        }
       }
     }
     const callbackVideo = video as HTMLVideoElement & { requestVideoFrameCallback?: (callback: (time: number) => void) => number };
@@ -778,9 +838,24 @@ export async function startCapture(
       forceKeyFrame = true;
     },
     takeStats: () => {
-      const stats = { sentFrames, droppedFrames };
+      const stats: CaptureStats = {
+        sentFrames,
+        droppedFrames,
+        captureFrames,
+        encodeMs: Math.round(encodeMsEma * 10) / 10,
+        encoderQueue: encoder.encodeQueueSize ?? 0,
+        audioPackets,
+        droppedByEncoderQueue,
+        droppedByPendingIpc,
+        droppedByBackPressure,
+      };
       sentFrames = 0;
       droppedFrames = 0;
+      captureFrames = 0;
+      audioPackets = 0;
+      droppedByEncoderQueue = 0;
+      droppedByPendingIpc = 0;
+      droppedByBackPressure = 0;
       return stats;
     },
     stop: async (disconnect = true) => {

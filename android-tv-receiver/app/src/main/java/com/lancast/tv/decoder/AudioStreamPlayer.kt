@@ -27,9 +27,18 @@ class AudioStreamPlayer(
     @Volatile private var muted = false
     @Volatile private var activeCodec = CODEC_PCM
     @Volatile private var syncOffsetUs = 0L
+    @Volatile var lastAudioPtsUs: Long = 0L
+        private set
     private var nextTimestampUs = 0L
     @Volatile private var track: AudioTrack? = null
     private var worker: Thread? = null
+
+    val bufferedChunks: Int get() = queue.size
+    val bufferedMs: Int get() = queue.size * 20
+    val underrunCount: Int
+        get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            try { track?.underrunCount ?: 0 } catch (_: Exception) { 0 }
+        } else 0
 
     @Synchronized
     fun start(codec: String = CODEC_PCM) {
@@ -161,6 +170,7 @@ class AudioStreamPlayer(
                 val durationUs = (chunk.bytes.size / BYTES_PER_SAMPLE_FRAME) * 1_000_000L / SAMPLE_RATE
                 if (chunk.timestampUs + STALE_AUDIO_WINDOW_US < nextTimestampUs) continue
                 nextTimestampUs = maxOf(chunk.timestampUs, nextTimestampUs) + durationUs
+                if (chunk.timestampUs > 0L) lastAudioPtsUs = chunk.timestampUs
                 if (alignWithVideo(chunk.timestampUs)) continue
                 writePcm(audioTrack, chunk.bytes, chunk.bytes.size)
             } catch (_: InterruptedException) {
@@ -205,6 +215,7 @@ class AudioStreamPlayer(
                         val outBuf = decoder.getOutputBuffer(outIndex)
                         val size = info.size
                         if (outBuf != null && size > 0 && !alignWithVideo(info.presentationTimeUs)) {
+                            if (info.presentationTimeUs > 0L) lastAudioPtsUs = info.presentationTimeUs
                             if (scratch.size < size) scratch = ByteArray(size)
                             outBuf.position(info.offset)
                             outBuf.get(scratch, 0, size)

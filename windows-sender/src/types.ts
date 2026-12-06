@@ -1,3 +1,5 @@
+export const TEST_PATTERN_SOURCE_ID = "lancast:test-pattern";
+
 export type SourceKind = "screen" | "window";
 export type VideoCodecName = "h264" | "h265" | "av1";
 export type CodecPreference = "auto" | VideoCodecName;
@@ -39,6 +41,8 @@ export interface CastStatus {
   message: string;
   latencyMs: number | null;
   backPressure: boolean;
+  /** Current bytes queued in the main-process TCP socket buffer. */
+  socketBufferedBytes: number;
   /** True while the sender is trying to restore a dropped session. */
   reconnecting: boolean;
   /** Increments on every successful pairing, so the renderer can resend CONFIG after a reconnect. */

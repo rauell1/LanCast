@@ -1,13 +1,23 @@
 export interface TelemetryPoint {
+  tsMs: number;
   bitrateMbps: number;
   latencyMs: number | null;
   fps: number;
+  captureFps: number;
+  encodeMs: number;
+  encoderQueue: number;
+  socketQueueMs: number;
+  audioPacketsPerSec: number;
   dropped: number;
+  droppedByEncoderQueue: number;
+  droppedByPendingIpc: number;
+  droppedByBackPressure: number;
 }
 
 interface Props {
   points: TelemetryPoint[];
   backPressure: boolean;
+  onExportLog?: () => void;
 }
 
 function buildPolyline(values: number[], width: number, height: number, maxVal: number): string {
@@ -20,12 +30,15 @@ function buildPolyline(values: number[], width: number, height: number, maxVal: 
   }).join(" ");
 }
 
-export function TelemetryChart({ points, backPressure }: Props) {
+export function TelemetryChart({ points, backPressure, onExportLog }: Props) {
   if (points.length === 0) return null;
   const latest = points[points.length - 1];
   const bitrates = points.map((p) => p.bitrateMbps);
   const latencies = points.map((p) => p.latencyMs ?? 0);
   const totalDropped = points.reduce((sum, p) => sum + p.dropped, 0);
+  const dropEnc = points.reduce((sum, p) => sum + p.droppedByEncoderQueue, 0);
+  const dropIpc = points.reduce((sum, p) => sum + p.droppedByPendingIpc, 0);
+  const dropNet = points.reduce((sum, p) => sum + p.droppedByBackPressure, 0);
   const maxBitrate = Math.max(5, ...bitrates);
   const maxLatency = Math.max(20, ...latencies);
 
@@ -37,9 +50,9 @@ export function TelemetryChart({ points, backPressure }: Props) {
 
   return (
     <div style={{ marginTop: 12, paddingTop: 10, borderTop: "1px solid rgba(255,255,255,0.08)" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, fontSize: 12 }}>
-        <span style={{ color: "#9da2b5", letterSpacing: "0.04em", textTransform: "uppercase", fontWeight: 600 }}>Live Telemetry</span>
-        <span style={{ color: health.color, fontWeight: 600 }}>● {health.label} · {latest.fps} FPS · {totalDropped} dropped</span>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, fontSize: 11 }}>
+        <span style={{ color: "#9da2b5", letterSpacing: "0.04em", textTransform: "uppercase", fontWeight: 600 }}>Sender Stats</span>
+        <span style={{ color: health.color, fontWeight: 600 }}>● {health.label} · {latest.fps}/{latest.captureFps} FPS</span>
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
         <div style={{ background: "rgba(255,255,255,0.03)", borderRadius: 8, padding: "6px 8px" }}>
@@ -61,6 +74,22 @@ export function TelemetryChart({ points, backPressure }: Props) {
           </svg>
         </div>
       </div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4px 10px", marginTop: 8, fontSize: 10, color: "#9da2b5" }}>
+        <span>Encode time: <strong style={{ color: "#e6e7ef" }}>{latest.encodeMs.toFixed(1)} ms</strong></span>
+        <span>Encoder queue: <strong style={{ color: "#e6e7ef" }}>{latest.encoderQueue}</strong></span>
+        <span>Socket queue: <strong style={{ color: "#e6e7ef" }}>{latest.socketQueueMs.toFixed(0)} ms</strong></span>
+        <span>Audio rate: <strong style={{ color: "#e6e7ef" }}>{latest.audioPacketsPerSec} pkt/s</strong></span>
+        <span style={{ gridColumn: "1 / -1" }}>
+          Drops (30s): <strong style={{ color: totalDropped > 0 ? "#f6c453" : "#5be39d" }}>{totalDropped}</strong> (enc {dropEnc} / ipc {dropIpc} / net {dropNet})
+        </span>
+      </div>
+      {onExportLog && (
+        <div style={{ marginTop: 8 }}>
+          <button className="button button-quiet small-button" style={{ width: "100%" }} onClick={onExportLog}>
+            Export performance log (JSON)
+          </button>
+        </div>
+      )}
     </div>
   );
 }

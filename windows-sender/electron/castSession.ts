@@ -59,6 +59,7 @@ const idleStatus = (message: string): CastStatus => ({
   message,
   latencyMs: null,
   backPressure: false,
+  socketBufferedBytes: 0,
   reconnecting: false,
   epoch: 0,
   receiverId: null,
@@ -119,13 +120,18 @@ export class CastSession {
   send(type: number, flags: number, timestampUs: number, payload: Uint8Array): boolean {
     const socket = this.attempt?.socket;
     if (!socket || !this.isPaired || socket.destroyed || !this.sendCipher) return false;
-    if (socket.writableLength > MAX_BUFFERED_BYTES) {
-      if (!this.status.backPressure) this.update({ ...this.status, backPressure: true });
+    const buffered = socket.writableLength;
+    if (buffered > MAX_BUFFERED_BYTES) {
+      if (!this.status.backPressure || this.status.socketBufferedBytes !== buffered) {
+        this.update({ ...this.status, backPressure: true, socketBufferedBytes: buffered });
+      }
       return false;
     }
     const accepted = socket.write(Buffer.from(this.sendCipher.seal(type, flags, timestampUs, payload)));
-    if (!accepted && !this.status.backPressure) this.update({ ...this.status, backPressure: true });
-    else if (accepted && this.status.backPressure && socket.writableLength < 512 * 1024) this.update({ ...this.status, backPressure: false });
+    const nextBuffered = socket.writableLength;
+    if (!accepted && !this.status.backPressure) this.update({ ...this.status, backPressure: true, socketBufferedBytes: nextBuffered });
+    else if (accepted && this.status.backPressure && nextBuffered < 512 * 1024) this.update({ ...this.status, backPressure: false, socketBufferedBytes: nextBuffered });
+    else this.status.socketBufferedBytes = nextBuffered;
     return accepted;
   }
 
@@ -365,6 +371,7 @@ export class CastSession {
       message: "Paired with receiver",
       latencyMs: null,
       backPressure: false,
+      socketBufferedBytes: 0,
       reconnecting: false,
       epoch: this.epoch,
       receiverId: attempt.info.receiverId,
@@ -396,7 +403,9 @@ export class CastSession {
         if (payload.byteLength !== 0 || (packet.flags !== 0 && packet.flags !== FLAG_WINDOWS_ORIGIN_PING)) throw new Error("Receiver sent an invalid PONG packet.");
         if (packet.flags === FLAG_WINDOWS_ORIGIN_PING) {
           const latencyMs = this.pingTracker.complete(packet.timestampUs);
-          if (latencyMs !== null) this.update({ ...this.status, latencyMs });
+          if (latencyMs !== null) {
+            this.update({ ...this.status, latencyMs, socketBufferedBytes: attempt.socket.writableLength });
+          }
         }
         return;
       }

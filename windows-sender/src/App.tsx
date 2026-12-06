@@ -7,8 +7,9 @@ import { TelemetryChart, type TelemetryPoint } from "./components/TelemetryChart
 import { AdaptiveBitrateController } from "./adaptiveBitrate";
 import { audioCodecLabel, codecLabel } from "./codecs";
 import { startCapture, type CaptureSession } from "./encoder";
-import type {
-  AdbDevice,
+import {
+  TEST_PATTERN_SOURCE_ID,
+  type AdbDevice,
   CaptureResolution,
   CaptureSource,
   CastStatus,
@@ -44,6 +45,7 @@ const initialStatus: CastStatus = {
   message: "Find a TV to get started",
   latencyMs: null,
   backPressure: false,
+  socketBufferedBytes: 0,
   reconnecting: false,
   epoch: 0,
   receiverId: null,
@@ -180,6 +182,10 @@ export default function App() {
     if (swappingRef.current) return;
     let active = true;
     setCaptureReady(false);
+    if (selectedSourceId === TEST_PATTERN_SOURCE_ID) {
+      setCaptureReady(true);
+      return;
+    }
     if (selectedSourceId) {
       void window.lancast.capture.prepare(selectedSourceId, settings.systemAudio)
         .then(() => { if (active) setCaptureReady(true); })
@@ -198,12 +204,16 @@ export default function App() {
       // Release the previous Windows capture/loopback tracks first so getDisplayMedia never collides on Windows.
       captureRef.current = null;
       await previous.stop(false);
-      await window.lancast.capture.prepare(nextSourceId, nextSettings.systemAudio);
+      if (nextSourceId !== TEST_PATTERN_SOURCE_ID) {
+        await window.lancast.capture.prepare(nextSourceId, nextSettings.systemAudio);
+      }
       setCaptureReady(true);
       const stream = await startCapture(
         nextSettings,
         statusRef.current.codecs,
         statusRef.current.audioCodecs,
+        undefined,
+        nextSourceId,
       );
       if (wasPaused) stream.pause();
       captureRef.current = stream;
@@ -368,14 +378,25 @@ export default function App() {
       const current = statusRef.current;
       if (!capture) return;
       const stats = capture.takeStats();
+      const bitrateBps = Math.max(100_000, capture.bitrateMbps * 1_000_000);
+      const socketQueueMs = (current.socketBufferedBytes * 8 / bitrateBps) * 1_000;
       setTelemetry((prev) => {
         const nextPoint: TelemetryPoint = {
+          tsMs: Date.now(),
           bitrateMbps: capture.bitrateMbps,
           latencyMs: current.latencyMs,
           fps: stats.sentFrames,
+          captureFps: stats.captureFrames,
+          encodeMs: stats.encodeMs,
+          encoderQueue: stats.encoderQueue,
+          socketQueueMs,
+          audioPacketsPerSec: stats.audioPackets,
           dropped: stats.droppedFrames,
+          droppedByEncoderQueue: stats.droppedByEncoderQueue,
+          droppedByPendingIpc: stats.droppedByPendingIpc,
+          droppedByBackPressure: stats.droppedByBackPressure,
         };
-        return [...prev.slice(-29), nextPoint];
+        return [...prev.slice(-119), nextPoint];
       });
       if (!controller || !current.paired || current.reconnecting || capture.paused) return;
       const next = controller.report({ ...stats, backPressure: current.backPressure, latencyMs: current.latencyMs }, performance.now());
@@ -524,7 +545,7 @@ export default function App() {
     userStoppedRef.current = false;
     setNotice("");
     try {
-      const stream = await startCapture(settingsRef.current, statusRef.current.codecs, statusRef.current.audioCodecs);
+      const stream = await startCapture(settingsRef.current, statusRef.current.codecs, statusRef.current.audioCodecs, undefined, selectedSourceId);
       captureRef.current = stream;
       controllerRef.current = settingsRef.current.adaptive ? new AdaptiveBitrateController(settingsRef.current.bitrateMbps) : null;
       setLiveBitrate(stream.bitrateMbps);
@@ -561,6 +582,32 @@ export default function App() {
     if (!settings.autoStart || userStoppedRef.current || !status.paired || !captureReady || !selectedSourceId || casting || captureRef.current || swappingRef.current) return;
     void beginCasting();
   }, [settings.autoStart, status.paired, captureReady, selectedSourceId, casting, beginCasting]);
+
+  const exportPerfLog = () => {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      role: "sender",
+      settings: {
+        resolution: settings.resolution,
+        fps: settings.fps,
+        maxBitrateMbps: settings.bitrateMbps,
+        codec: activeCodec,
+        audioCodec: activeAudioCodec,
+        capturePipeline: activePipeline,
+        adaptive: settings.adaptive,
+        lowLatency: settings.lowLatency,
+      },
+      samples: telemetry,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `lancast-sender-perf-${Date.now()}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+    setNotice("Performance log exported (no PIN, tokens, keys, or screen content included).");
+  };
 
   const pairedDeviceName = status.receiverName ?? devices.find((device) => device.id === selectedDeviceId)?.name;
   const forgetReceiver = async (receiverId: string) => {
@@ -683,7 +730,7 @@ export default function App() {
             {casting && <div className="stat-row"><span>Capture</span><strong>{activePipeline ?? "n/a"}</strong></div>}
             {casting && <div className="stat-row"><span>{settings.adaptive ? "Live bitrate (adaptive)" : "Live bitrate"}</span><strong>{liveBitrate === null ? "n/a" : `${liveBitrate.toFixed(1)} Mbps`}</strong></div>}
             {status.paired && <div className="stat-row"><span>Link</span><strong>{status.trusted ? "Encrypted · trusted TV" : "Encrypted"}</strong></div>}
-            {casting && <TelemetryChart points={telemetry} backPressure={status.backPressure} />}
+            {casting && <TelemetryChart points={telemetry.slice(-30)} backPressure={status.backPressure} onExportLog={exportPerfLog} />}
             {casting && (
               <div className="button-row" style={{ marginTop: 10 }}>
                 <button className="button button-secondary" onClick={togglePause}>{paused ? "Resume (Ctrl+Shift+P)" : "Pause (Ctrl+Shift+P)"}</button>

@@ -55,6 +55,12 @@ private data class ReceiverUiState(
     val latencyMs: Double? = null,
     val decodeMs: Double = 0.0,
     val droppedFrames: Long = 0L,
+    val p95JitterMs: Double = 0.0,
+    val videoQueueDepth: Int = 0,
+    val audioBufferMs: Int = 0,
+    val audioUnderruns: Int = 0,
+    val measuredAvOffsetMs: Double? = null,
+    val frameIntervalsMs: List<Float> = emptyList(),
     val muted: Boolean = false,
     val paused: Boolean = false,
     val syncOffsetMs: Int = 0,
@@ -169,12 +175,23 @@ class MainActivity : ComponentActivity() {
             onVideo = { bytes, timestampUs, keyFrame -> videoDecoder.queueFrame(bytes, timestampUs, keyFrame) },
             onAudio = { bytes, timestampUs -> audioPlayer.enqueue(bytes, timestampUs) },
             onStats = { fps, bitrate ->
+                val vPts = videoDecoder.lastRenderedPtsUs
+                val aPts = audioPlayer.lastAudioPtsUs
+                val avOffset = if (vPts > 0L && aPts > 0L) (aPts - vPts) / 1_000.0 else null
+                val intervals = videoDecoder.snapshotFrameIntervals()
+                val jitter = videoDecoder.p95JitterMs()
                 runOnUiThread {
                     uiState = uiState.copy(
                         fps = fps,
                         bitrateMbps = bitrate,
                         decodeMs = videoDecoder.avgDecodeMs,
-                        droppedFrames = videoDecoder.droppedFrames
+                        droppedFrames = videoDecoder.droppedFrames,
+                        p95JitterMs = jitter,
+                        videoQueueDepth = videoDecoder.queueDepth,
+                        audioBufferMs = audioPlayer.bufferedMs,
+                        audioUnderruns = audioPlayer.underrunCount,
+                        measuredAvOffsetMs = avOffset,
+                        frameIntervalsMs = intervals
                     )
                 }
             },
@@ -217,6 +234,12 @@ class MainActivity : ComponentActivity() {
                         latencyMs = uiState.latencyMs,
                         decodeMs = uiState.decodeMs,
                         droppedFrames = uiState.droppedFrames,
+                        p95JitterMs = uiState.p95JitterMs,
+                        videoQueueDepth = uiState.videoQueueDepth,
+                        audioBufferMs = uiState.audioBufferMs,
+                        audioUnderruns = uiState.audioUnderruns,
+                        measuredAvOffsetMs = uiState.measuredAvOffsetMs,
+                        frameIntervalsMs = uiState.frameIntervalsMs,
                         status = uiState.status,
                         codecLabel = uiState.codecLabel,
                         audioLabel = uiState.audioLabel,
@@ -235,6 +258,7 @@ class MainActivity : ComponentActivity() {
                             uiState = uiState.copy(syncOffsetMs = next)
                             audioPlayer.setSyncOffsetMs(next)
                         },
+                        onExportLog = { exportTvPerfLog() },
                         onDisconnect = { receiver.disconnectCurrent() },
                         modifier = Modifier.fillMaxSize()
                     )
@@ -310,6 +334,33 @@ class MainActivity : ComponentActivity() {
             if (uiState.ipAddress != ip || uiState.networkName != net) {
                 uiState = uiState.copy(ipAddress = ip, networkName = net)
             }
+        }
+    }
+
+    private fun exportTvPerfLog() {
+        try {
+            val file = java.io.File(cacheDir, "lancast-tv-perf.json")
+            val json = org.json.JSONObject()
+                .put("exportedAtMs", System.currentTimeMillis())
+                .put("role", "receiver")
+                .put("width", uiState.width)
+                .put("height", uiState.height)
+                .put("codec", uiState.codecLabel)
+                .put("audioCodec", uiState.audioLabel)
+                .put("fps", uiState.fps)
+                .put("bitrateMbps", uiState.bitrateMbps)
+                .put("latencyMs", uiState.latencyMs)
+                .put("decodeMs", uiState.decodeMs)
+                .put("p95JitterMs", uiState.p95JitterMs)
+                .put("videoQueueDepth", uiState.videoQueueDepth)
+                .put("audioBufferMs", uiState.audioBufferMs)
+                .put("audioUnderruns", uiState.audioUnderruns)
+                .put("measuredAvOffsetMs", uiState.measuredAvOffsetMs)
+                .put("droppedFrames", uiState.droppedFrames)
+            file.writeText(json.toString(2))
+            uiState = uiState.copy(status = "Saved performance log to ${file.name}")
+        } catch (_: Exception) {
+            uiState = uiState.copy(status = "Could not export performance log")
         }
     }
 

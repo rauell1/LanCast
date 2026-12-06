@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { CaptureSource, StreamSettings } from "../types";
+import { TEST_PATTERN_SOURCE_ID, type CaptureSource, type StreamSettings } from "../types";
 
 interface Props {
   sources: CaptureSource[];
@@ -103,6 +103,30 @@ export function SourcePicker(props: Props) {
               </button>
             );
           })}
+          {tab === "screen" && (
+            <button
+              className={`source-card ${props.selectedSourceId === TEST_PATTERN_SOURCE_ID ? "selected" : ""}`}
+              onClick={() => props.onSelectSource(TEST_PATTERN_SOURCE_ID)}
+              role="option"
+              aria-selected={props.selectedSourceId === TEST_PATTERN_SOURCE_ID}
+              title="Built-in A/V sync & latency test pattern"
+            >
+              <div className="source-thumb-wrap">
+                <div className="source-thumb-fallback" style={{ background: "linear-gradient(135deg, #151a30, #0d101b)", color: "#bfc6ff", fontWeight: 700, fontSize: 11 }}>
+                  TEST PATTERN · 1s FLASH + BEEP
+                </div>
+                <span className="source-corner-badge">Diagnostics</span>
+                {props.selectedSourceId === TEST_PATTERN_SOURCE_ID && (
+                  <span className={`source-state-badge ${props.isCasting ? "is-live" : ""}`}>
+                    {props.isCasting ? "● ON TV" : "Selected"}
+                  </span>
+                )}
+              </div>
+              <div className="source-card-meta">
+                <span className="source-card-title">Built-in A/V Test Pattern</span>
+              </div>
+            </button>
+          )}
         </div>
       )}
 

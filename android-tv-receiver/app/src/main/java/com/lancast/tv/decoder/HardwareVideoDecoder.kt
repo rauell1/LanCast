@@ -39,7 +39,33 @@ class HardwareVideoDecoder(
     @Volatile var avgDecodeMs: Double = 0.0
         private set
     val droppedFrames: Long get() = droppedCounter.get()
+    val queueDepth: Int get() = queue.size
+    private val intervalRing = FloatArray(INTERVAL_RING_SIZE)
+    private var intervalIndex = 0
+    private var intervalCount = 0
+    private var lastRenderNs = 0L
+    private val intervalLock = Any()
     private var worker: Thread? = null
+
+    fun snapshotFrameIntervals(): List<Float> = synchronized(intervalLock) {
+        if (intervalCount == 0) return emptyList()
+        val out = ArrayList<Float>(intervalCount)
+        val start = if (intervalCount < INTERVAL_RING_SIZE) 0 else intervalIndex
+        for (i in 0 until intervalCount) {
+            out.add(intervalRing[(start + i) % INTERVAL_RING_SIZE])
+        }
+        out
+    }
+
+    fun p95JitterMs(): Double {
+        val samples = snapshotFrameIntervals()
+        if (samples.size < 4) return 0.0
+        val sorted = samples.sorted()
+        val median = sorted[sorted.size / 2]
+        val deviations = samples.map { kotlin.math.abs(it - median) }.sorted()
+        val p95Index = ((deviations.size - 1) * 95) / 100
+        return deviations[p95Index].toDouble()
+    }
 
     fun setSurface(value: Surface?) {
         synchronized(lock) {
@@ -112,6 +138,11 @@ class HardwareVideoDecoder(
         enqueueTimesNs.clear()
         droppedCounter.set(0L)
         avgDecodeMs = 0.0
+        synchronized(intervalLock) {
+            intervalIndex = 0
+            intervalCount = 0
+            lastRenderNs = 0L
+        }
         waitingForKeyFrame = true
         lastRenderedPtsUs = 0L
         running.set(true)
@@ -183,11 +214,21 @@ class HardwareVideoDecoder(
             val index = codec.dequeueOutputBuffer(info, 0)
             when {
                 index >= 0 -> {
+                    val nowNs = SystemClock.elapsedRealtimeNanos()
+                    synchronized(intervalLock) {
+                        if (lastRenderNs > 0L) {
+                            val dtMs = ((nowNs - lastRenderNs).coerceAtLeast(0L)) / 1_000_000f
+                            intervalRing[intervalIndex] = dtMs.coerceAtMost(120f)
+                            intervalIndex = (intervalIndex + 1) % INTERVAL_RING_SIZE
+                            if (intervalCount < INTERVAL_RING_SIZE) intervalCount++
+                        }
+                        lastRenderNs = nowNs
+                    }
                     if (info.presentationTimeUs > 0L) {
                         lastRenderedPtsUs = info.presentationTimeUs
                         val queuedAt = enqueueTimesNs.remove(info.presentationTimeUs)
                         if (queuedAt != null) {
-                            val decodeMs = ((SystemClock.elapsedRealtimeNanos() - queuedAt).coerceAtLeast(0L)) / 1_000_000.0
+                            val decodeMs = ((nowNs - queuedAt).coerceAtLeast(0L)) / 1_000_000.0
                             avgDecodeMs = if (avgDecodeMs <= 0.0) decodeMs else (avgDecodeMs * 0.85 + decodeMs * 0.15)
                         }
                     }
@@ -204,6 +245,7 @@ class HardwareVideoDecoder(
         private const val MIME_AV1 = "video/av01"
         private const val MAX_FRAME_BYTES = 4 * 1024 * 1024
         private const val KEY_FRAME_REQUEST_INTERVAL_MS = 1_000L
+        private const val INTERVAL_RING_SIZE = 90
 
         /** Codecs this TV can decode, as protocol names. H.264 is always listed. */
         fun supportedCodecs(): List<String> {
