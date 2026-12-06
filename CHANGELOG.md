@@ -2,7 +2,7 @@
 
 All notable changes to LanCast are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
-## [1.3.0] (unreleased)
+## [1.3.0]
 
 ### Smooth Video & Audio Pipeline
 - **Zero-throttling & paced capture:** Enabled `backgroundThrottling: false` on the sender window, added capture-timestamp `FramePacer`, long GOP keyframe policy (no periodic 2-second spikes), bitrate reconfiguration without forcing keyframes, H.264 High profile preference (`avc1.6400xx`), and `MessageChannelMain` `MessagePort` zero-copy media IPC.
