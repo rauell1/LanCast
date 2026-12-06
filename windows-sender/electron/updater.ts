@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { UpdateCheckResult } from "../src/types";
+import type { UpdateCheckResult, UpdateProgress } from "../src/types";
 
 const REPO = "rauell1/LanCast";
 const RELEASES_PAGE = `https://github.com/${REPO}/releases`;
@@ -116,6 +116,7 @@ export async function checkGitHubRelease(currentVersion: string, fetchImpl: type
 export async function downloadReleaseAsset(
   downloadUrl: string,
   assetName: string | null | undefined,
+  onProgress: (progress: UpdateProgress) => void = () => undefined,
   fetchImpl: typeof fetch = fetch,
 ): Promise<string> {
   if (!downloadUrl.startsWith(TRUSTED_DOWNLOAD_PREFIX)) {
@@ -125,16 +126,65 @@ export async function downloadReleaseAsset(
   const targetDir = path.join(os.tmpdir(), "lancast-updates");
   fs.mkdirSync(targetDir, { recursive: true });
   const targetPath = path.join(targetDir, safeName);
+  const partPath = `${targetPath}.part`;
 
+  onProgress({ percent: 0, downloadedBytes: 0, totalBytes: 0, status: `Connecting to download ${safeName}…` });
   const response = await fetchImpl(downloadUrl, {
     headers: { "User-Agent": "LanCast-Sender" },
-    signal: AbortSignal.timeout(120_000),
+    redirect: "follow",
+    signal: AbortSignal.timeout(300_000),
   });
   if (!response.ok) throw new Error(`Download failed (HTTP ${response.status}).`);
-  const arrayBuffer = await response.arrayBuffer();
-  if (arrayBuffer.byteLength === 0 || arrayBuffer.byteLength > MAX_INSTALLER_BYTES) {
-    throw new Error("Downloaded update file size is outside safe bounds.");
+  const totalBytes = Number(response.headers.get("content-length") || 0);
+  if (totalBytes > MAX_INSTALLER_BYTES) throw new Error("Update file exceeds safe size limit.");
+
+  let downloadedBytes = 0;
+  let lastEmit = 0;
+  const out = fs.createWriteStream(partPath);
+  try {
+    if (response.body) {
+      const reader = response.body.getReader();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        downloadedBytes += value.byteLength;
+        if (downloadedBytes > MAX_INSTALLER_BYTES) throw new Error("Update file exceeded safe size limit.");
+        if (!out.write(Buffer.from(value))) {
+          await new Promise<void>((resolve) => out.once("drain", resolve));
+        }
+        const now = Date.now();
+        if (now - lastEmit >= 120) {
+          lastEmit = now;
+          const percent = totalBytes > 0 ? Math.min(99, Math.round((downloadedBytes / totalBytes) * 100)) : null;
+          const mb = (downloadedBytes / (1024 * 1024)).toFixed(1);
+          const totalMb = totalBytes > 0 ? ` / ${(totalBytes / (1024 * 1024)).toFixed(1)} MB` : " MB";
+          onProgress({
+            percent,
+            downloadedBytes,
+            totalBytes,
+            status: percent !== null ? `Downloading ${safeName}… ${percent}% (${mb}${totalMb})` : `Downloading ${safeName}… ${mb} MB`,
+          });
+        }
+      }
+    } else {
+      const buf = Buffer.from(await response.arrayBuffer());
+      downloadedBytes = buf.byteLength;
+      if (downloadedBytes === 0 || downloadedBytes > MAX_INSTALLER_BYTES) throw new Error("Downloaded update file size is outside safe bounds.");
+      out.write(buf);
+    }
+    await new Promise<void>((resolve, reject) => {
+      out.end();
+      out.on("finish", resolve);
+      out.on("error", reject);
+    });
+    if (downloadedBytes === 0) throw new Error("Downloaded update file was empty.");
+    fs.renameSync(partPath, targetPath);
+    onProgress({ percent: 100, downloadedBytes, totalBytes: totalBytes || downloadedBytes, status: `Launching ${safeName}…` });
+    return targetPath;
+  } catch (error) {
+    try { out.destroy(); } catch { /* Ignore */ }
+    try { fs.rmSync(partPath, { force: true }); } catch { /* Ignore */ }
+    throw error;
   }
-  fs.writeFileSync(targetPath, Buffer.from(arrayBuffer));
-  return targetPath;
 }

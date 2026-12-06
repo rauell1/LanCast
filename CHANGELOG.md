@@ -2,6 +2,11 @@
 
 All notable changes to LanCast are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.2.2]
+
+### Improved
+- **Direct in-app Windows updates (no browser):** Clicking **Download & Install** now streams the Windows installer/portable EXE directly inside LanCast with a live progress bar, launches it automatically, and closes the running app cleanly without opening GitHub.
+
 ## [1.2.1]
 
 ### Added

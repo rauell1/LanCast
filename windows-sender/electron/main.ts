@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, safeStorage, session as electronSession, shell, Tray } from "electron";
+import { spawn } from "node:child_process";
 import path from "node:path";
 import { CastSession } from "./castSession";
 import { ReceiverDiscovery } from "./discovery";
@@ -174,9 +175,27 @@ function registerIpc(): void {
   ipcMain.handle("system:checkForUpdates", async () => checkGitHubRelease(app.getVersion()));
   ipcMain.handle("system:installUpdate", async (_event, downloadUrl: unknown, assetName: unknown) => {
     if (typeof downloadUrl !== "string") throw new Error("Invalid update download URL.");
-    const filePath = await downloadReleaseAsset(downloadUrl, typeof assetName === "string" ? assetName : null);
-    const launchError = await shell.openPath(filePath);
-    if (launchError) throw new Error(`Could not launch update installer: ${launchError}`);
+    const filePath = await downloadReleaseAsset(
+      downloadUrl,
+      typeof assetName === "string" ? assetName : null,
+      (progress) => {
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("system:updateProgress", progress);
+      },
+    );
+    // Launch the downloaded installer/portable EXE directly and exit LanCast so files aren't locked.
+    if (process.platform === "win32") {
+      try {
+        const child = spawn(filePath, [], { detached: true, stdio: "ignore", windowsHide: false });
+        child.unref();
+      } catch {
+        const launchError = await shell.openPath(filePath);
+        if (launchError) throw new Error(`Could not launch update installer: ${launchError}`);
+      }
+      setTimeout(() => { isQuitting = true; app.quit(); }, 450);
+    } else {
+      const launchError = await shell.openPath(filePath);
+      if (launchError) throw new Error(`Could not launch update: ${launchError}`);
+    }
     return `Downloaded and launched ${path.basename(filePath)}.`;
   });
   ipcMain.handle("system:openExternal", async (_event, url: unknown) => {

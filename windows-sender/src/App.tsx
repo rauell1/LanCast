@@ -18,6 +18,7 @@ import type {
   TrayCommand,
   TrustedReceiver,
   UpdateCheckResult,
+  UpdateProgress,
 } from "./types";
 
 const SETTINGS_STORAGE_KEY = "lancast.settings.v1";
@@ -110,6 +111,7 @@ export default function App() {
   const [casting, setCasting] = useState(false);
   const [notice, setNotice] = useState("");
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
+  const [updateProgress, setUpdateProgress] = useState<UpdateProgress | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [installingUpdate, setInstallingUpdate] = useState(false);
   const [audioLevel, setAudioLevel] = useState(0);
@@ -299,6 +301,9 @@ export default function App() {
       if (command === "toggle-pause") togglePause();
       else if (command === "stop-casting") void stopCasting();
     });
+    const stopUpdateProgress = window.lancast.system.onUpdateProgress((progress) => {
+      setUpdateProgress(progress);
+    });
     void refreshSources();
     void refreshAdb();
     void refreshTrusted();
@@ -306,7 +311,7 @@ export default function App() {
     void window.lancast.system.checkForUpdates()
       .then((result) => { if (result.updateAvailable) setUpdateResult(result); })
       .catch(() => undefined);
-    return () => { stopStatus(); stopDiscovery(); stopControl(); stopTray(); };
+    return () => { stopStatus(); stopDiscovery(); stopControl(); stopTray(); stopUpdateProgress(); };
   }, [refreshSources, refreshAdb, refreshTrusted, handleRemote, togglePause, stopCasting]);
 
   // Smooth live audio meter while casting.
@@ -447,16 +452,17 @@ export default function App() {
 
   const installUpdate = async () => {
     if (!updateResult?.downloadUrl) {
-      if (updateResult?.releaseUrl) await window.lancast.system.openExternal(updateResult.releaseUrl);
+      setNotice("No direct Windows installer asset was found on this release yet. Try again in a moment.");
       return;
     }
     setInstallingUpdate(true);
-    setNotice("Downloading update from GitHub Releases…");
+    setUpdateProgress({ percent: 0, downloadedBytes: 0, totalBytes: 0, status: "Starting direct download…" });
     try {
       const message = await window.lancast.system.installUpdate(updateResult.downloadUrl, updateResult.assetName);
       setNotice(message);
     } catch (error) {
-      setNotice(`Automatic install failed: ${messageOf(error)}`);
+      setNotice(`Direct update failed: ${messageOf(error)}`);
+      setUpdateProgress(null);
     } finally {
       setInstallingUpdate(false);
     }
@@ -508,13 +514,19 @@ export default function App() {
 
       {updateResult?.updateAvailable && (
         <div className="update-banner" role="status">
-          <span><strong>Update available:</strong> {updateResult.message}</span>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div><strong>Update available:</strong> {updateProgress ? updateProgress.status : updateResult.message}</div>
+            {updateProgress && (
+              <div className="audio-meter" style={{ marginTop: 6, height: 6 }}>
+                <div className="audio-meter-fill" style={{ width: `${updateProgress.percent ?? 100}%` }} />
+              </div>
+            )}
+          </div>
           <div className="update-banner-actions">
-            <button className="button button-primary small-button" onClick={() => void installUpdate()} disabled={installingUpdate}>
-              {installingUpdate ? "Downloading…" : updateResult.downloadUrl ? "Download & Install" : "Open Release"}
+            <button className="button button-primary small-button" onClick={() => void installUpdate()} disabled={installingUpdate || !updateResult.downloadUrl}>
+              {installingUpdate ? (updateProgress?.percent !== null && updateProgress?.percent !== undefined ? `${updateProgress.percent}%` : "Downloading…") : "Download & Install"}
             </button>
-            <button className="button button-quiet small-button" onClick={() => void window.lancast.system.openExternal(updateResult.releaseUrl)}>Release notes</button>
-            <button className="text-button" aria-label="Dismiss update notice" onClick={() => setUpdateResult(null)}>Dismiss</button>
+            <button className="text-button" aria-label="Dismiss update notice" onClick={() => { setUpdateResult(null); setUpdateProgress(null); }} disabled={installingUpdate}>Dismiss</button>
           </div>
         </div>
       )}

@@ -73,6 +73,13 @@ export interface UpdateCheckResult {
   message: string;
 }
 
+export interface UpdateProgress {
+  percent: number | null;
+  downloadedBytes: number;
+  totalBytes: number;
+  status: string;
+}
+
 export type TrayCommand = "toggle-pause" | "stop-casting";
 
 export interface LanCastApi {
@@ -111,6 +118,7 @@ export interface LanCastApi {
     openDisplaySettings(): Promise<void>;
     checkForUpdates(): Promise<UpdateCheckResult>;
     installUpdate(downloadUrl: string, assetName?: string | null): Promise<string>;
+    onUpdateProgress(callback: (progress: UpdateProgress) => void): () => void;
     openExternal(url: string): Promise<void>;
   };
 }

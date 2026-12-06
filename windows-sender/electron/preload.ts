@@ -10,6 +10,7 @@ import type {
   TrayCommand,
   TrustedReceiver,
   UpdateCheckResult,
+  UpdateProgress,
 } from "../src/types";
 
 const api: LanCastApi = {
@@ -64,6 +65,11 @@ const api: LanCastApi = {
     openDisplaySettings: () => ipcRenderer.invoke("system:displaySettings") as Promise<void>,
     checkForUpdates: () => ipcRenderer.invoke("system:checkForUpdates") as Promise<UpdateCheckResult>,
     installUpdate: (downloadUrl, assetName) => ipcRenderer.invoke("system:installUpdate", downloadUrl, assetName) as Promise<string>,
+    onUpdateProgress: (callback) => {
+      const listener = (_event: Electron.IpcRendererEvent, value: UpdateProgress) => callback(value);
+      ipcRenderer.on("system:updateProgress", listener);
+      return () => ipcRenderer.removeListener("system:updateProgress", listener);
+    },
     openExternal: (url) => ipcRenderer.invoke("system:openExternal", url) as Promise<void>,
   },
 };
