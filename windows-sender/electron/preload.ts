@@ -88,6 +88,12 @@ const api: LanCastApi = {
       return () => ipcRenderer.removeListener("system:updateProgress", listener);
     },
     openExternal: (url) => ipcRenderer.invoke("system:openExternal", url) as Promise<void>,
+    getPowerState: () => ipcRenderer.invoke("system:getPowerState") as Promise<boolean>,
+    onPowerState: (callback) => {
+      const listener = (_event: Electron.IpcRendererEvent, value: boolean) => callback(value);
+      ipcRenderer.on("system:powerState", listener);
+      return () => ipcRenderer.removeListener("system:powerState", listener);
+    },
   },
 };
 

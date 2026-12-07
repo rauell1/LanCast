@@ -52,11 +52,15 @@ class AudioStreamPlayer {
 
     @Synchronized
     fun start(codec: String = CODEC_PCM, lowLatency: Boolean = false) {
-        val targetCodec = if (codec == CODEC_OPUS) CODEC_OPUS else CODEC_PCM
+        val targetCodec = when {
+            codec == CODEC_OPUS -> CODEC_OPUS
+            codec == CODEC_PCM24 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> CODEC_PCM24
+            else -> CODEC_PCM
+        }
         if (running.get() && activeCodec == targetCodec) return
         if (running.get()) stop()
 
-        val audioTrack = createAudioTrack(lowLatency)
+        val audioTrack = createAudioTrack(lowLatency, targetCodec == CODEC_PCM24)
         if (audioTrack.state != AudioTrack.STATE_INITIALIZED) {
             audioTrack.release()
             throw IllegalStateException("Android could not initialize audio output")
@@ -82,6 +86,7 @@ class AudioStreamPlayer {
     fun enqueue(data: ByteArray, timestampUs: Long) {
         if (!running.get() || data.isEmpty()) return
         if (activeCodec == CODEC_PCM && data.size % BYTES_PER_SAMPLE_FRAME != 0) return
+        if (activeCodec == CODEC_PCM24 && data.size % BYTES_PER_SAMPLE_FRAME_24 != 0) return
         // Avoid extra copyOf(); caller already allocates a unique decrypted ByteArray per packet.
         val chunk = AudioChunk(data, timestampUs.coerceAtLeast(0L))
         if (!queue.offer(chunk)) {
@@ -114,11 +119,16 @@ class AudioStreamPlayer {
         track = null
     }
 
-    private fun createAudioTrack(lowLatency: Boolean): AudioTrack {
+    private fun createAudioTrack(lowLatency: Boolean, pcm24: Boolean): AudioTrack {
+        val encoding = if (pcm24 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            AudioFormat.ENCODING_PCM_24BIT_PACKED
+        } else {
+            AudioFormat.ENCODING_PCM_16BIT
+        }
         val minBuffer = AudioTrack.getMinBufferSize(
             SAMPLE_RATE,
             AudioFormat.CHANNEL_OUT_STEREO,
-            AudioFormat.ENCODING_PCM_16BIT
+            encoding
         ).coerceAtLeast(SAMPLE_RATE / 4)
         val bufferSize = if (lowLatency) minBuffer * 2 else minBuffer * 3
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -129,7 +139,7 @@ class AudioStreamPlayer {
             val format = AudioFormat.Builder()
                 .setSampleRate(SAMPLE_RATE)
                 .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
-                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setEncoding(encoding)
                 .build()
             val builder = AudioTrack.Builder()
                 .setAudioAttributes(attrs)
@@ -174,11 +184,12 @@ class AudioStreamPlayer {
 
     private fun pcmPlaybackLoop(audioTrack: AudioTrack) {
         val ts = AudioTimestamp()
+        val bytesPerFrame = if (activeCodec == CODEC_PCM24) BYTES_PER_SAMPLE_FRAME_24 else BYTES_PER_SAMPLE_FRAME
         var packets = 0
         while (running.get()) {
             try {
                 val chunk = queue.poll(100, TimeUnit.MILLISECONDS) ?: continue
-                val durationUs = (chunk.bytes.size / BYTES_PER_SAMPLE_FRAME) * 1_000_000L / SAMPLE_RATE
+                val durationUs = (chunk.bytes.size / bytesPerFrame) * 1_000_000L / SAMPLE_RATE
                 if (chunk.timestampUs + STALE_AUDIO_WINDOW_US < nextTimestampUs) continue
                 nextTimestampUs = maxOf(chunk.timestampUs, nextTimestampUs) + durationUs
                 if (chunk.timestampUs > 0L) lastAudioPtsUs = chunk.timestampUs
@@ -255,10 +266,12 @@ class AudioStreamPlayer {
 
     companion object {
         const val CODEC_PCM = "pcm_s16le"
+        const val CODEC_PCM24 = "pcm_s24le"
         const val CODEC_OPUS = "opus"
         private const val SAMPLE_RATE = 48_000
         private const val CHANNELS = 2
         private const val BYTES_PER_SAMPLE_FRAME = 4
+        private const val BYTES_PER_SAMPLE_FRAME_24 = 6
         private const val STALE_AUDIO_WINDOW_US = 500_000L
         private const val OPUS_PRE_SKIP_SAMPLES = 312
         private const val OPUS_PRE_SKIP_NS = 6_500_000L
@@ -282,7 +295,11 @@ class AudioStreamPlayer {
                     !info.isEncoder && info.supportedTypes.any { it.equals(MediaFormat.MIMETYPE_AUDIO_OPUS, ignoreCase = true) }
                 }
             } catch (_: Exception) { false }
-            return if (opus) listOf(CODEC_OPUS, CODEC_PCM) else listOf(CODEC_PCM)
+            val result = mutableListOf<String>()
+            if (opus) result += CODEC_OPUS
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) result += CODEC_PCM24
+            result += CODEC_PCM
+            return result
         }
     }
 }

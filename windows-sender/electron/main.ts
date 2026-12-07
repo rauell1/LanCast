@@ -227,10 +227,11 @@ function registerIpc(): void {
     return `Downloaded and launched ${path.basename(filePath)}.`;
   });
   ipcMain.handle("system:openExternal", async (_event, url: unknown) => {
-    if (typeof url === "string" && url.startsWith("https://github.com/rauell1/LanCast/")) {
+    if (typeof url === "string" && (url.startsWith("https://github.com/rauell1/LanCast/") || url.startsWith("https://rauell1.github.io/LanCast/"))) {
       await shell.openExternal(url);
     }
   });
+  ipcMain.handle("system:getPowerState", () => powerMonitor.isOnBatteryPower());
 }
 
 app.whenReady().then(() => {
@@ -263,6 +264,12 @@ app.whenReady().then(() => {
   });
   powerMonitor.on("lock-screen", () => {
     if (trayState.casting) sendTrayCommand("stop-casting");
+  });
+  powerMonitor.on("on-battery", () => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("system:powerState", true);
+  });
+  powerMonitor.on("on-ac", () => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("system:powerState", false);
   });
   discovery.start((devices) => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("discovery:devices", devices);

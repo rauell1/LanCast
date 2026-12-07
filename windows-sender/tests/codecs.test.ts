@@ -29,12 +29,17 @@ describe("codec selection", () => {
     expect(codecLabel("av1")).toBe("AV1");
   });
 
-  it("prefers Opus audio when the TV supports it", () => {
-    expect(audioCodecCandidates("auto", ["opus", "pcm_s16le"])).toEqual(["opus", "pcm_s16le"]);
+  it("prefers Opus audio when the TV supports it and supports 510k Opus and 24-bit PCM", () => {
+    expect(audioCodecCandidates("auto", ["opus", "pcm_s24le", "pcm_s16le"])).toEqual(["opus", "pcm_s16le"]);
     expect(audioCodecCandidates("auto", ["pcm_s16le"])).toEqual(["pcm_s16le"]);
+    expect(audioCodecCandidates("opus_510", ["opus", "pcm_s16le"])).toEqual(["opus", "pcm_s16le"]);
+    expect(audioCodecCandidates("pcm_s24le", ["opus", "pcm_s24le", "pcm_s16le"])).toEqual(["pcm_s24le", "pcm_s16le"]);
+    expect(audioCodecCandidates("pcm_s24le", ["opus", "pcm_s16le"])).toEqual(["pcm_s16le"]);
     expect(audioCodecCandidates("pcm_s16le", ["opus", "pcm_s16le"])).toEqual(["pcm_s16le"]);
     expect(audioCodecCandidates("opus", [])).toEqual(["pcm_s16le"]);
     expect(audioCodecLabel("opus")).toBe("Opus 256 kbps Hi-Fi");
-    expect(audioCodecLabel("pcm_s16le")).toBe("PCM 16-bit");
+    expect(audioCodecLabel("opus", 510)).toBe("Opus 510 kbps Studio");
+    expect(audioCodecLabel("pcm_s24le")).toBe("Lossless PCM 24-bit");
+    expect(audioCodecLabel("pcm_s16le")).toBe("Lossless PCM 16-bit");
   });
 });

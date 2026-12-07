@@ -307,7 +307,11 @@ class CastReceiverServer(
                         }
                     }
                     CastProtocol.Type.AUDIO -> {
-                        val misalignedPcm = activeAudioCodec == "pcm_s16le" && packet.payload.size % PCM_BYTES_PER_SAMPLE_FRAME != 0
+                        val misalignedPcm = when (activeAudioCodec) {
+                            "pcm_s16le" -> packet.payload.size % PCM_BYTES_PER_SAMPLE_FRAME != 0
+                            "pcm_s24le" -> packet.payload.size % PCM24_BYTES_PER_SAMPLE_FRAME != 0
+                            else -> false
+                        }
                         if (packet.flags != 0 || !configured || packet.payload.isEmpty() || packet.payload.size > MAX_AUDIO_PACKET || misalignedPcm) {
                             throw IOException("Invalid audio packet")
                         }
@@ -368,6 +372,7 @@ class CastReceiverServer(
         private const val MAX_VIDEO_PACKET = 4 * 1024 * 1024
         private const val MAX_AUDIO_PACKET = 256 * 1024
         private const val PCM_BYTES_PER_SAMPLE_FRAME = 4
+        private const val PCM24_BYTES_PER_SAMPLE_FRAME = 6
         private const val STATS_WINDOW_NS = 1_000_000_000L
     }
 }

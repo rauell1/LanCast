@@ -41,7 +41,7 @@ An individual payload is capped at 8 MiB. After decryption the receiver applies 
 | 3 | `REJECT` | TV to PC | clear | UTF-8 reason |
 | 4 | `CONFIG` | PC to TV | sealed | JSON stream description |
 | 5 | `VIDEO` | PC to TV | sealed | One H.264/H.265 Annex-B access unit or AV1 OBU frame; flag bit 0 marks keyframes |
-| 6 | `AUDIO` | PC to TV | sealed | One Opus frame (48 kHz stereo) or PCM16 little-endian interleaved stereo, 48 kHz |
+| 6 | `AUDIO` | PC to TV | sealed | One Opus frame (48 kHz stereo), PCM24 little-endian packed stereo (`pcm_s24le`, 6 bytes/frame), or PCM16 little-endian interleaved stereo (`pcm_s16le`, 4 bytes/frame), 48 kHz |
 | 7 | `PING` | both | sealed | Empty; flag bit 0 set for Windows originated probes |
 | 8 | `PONG` | both | sealed | Empty; timestamp and flags echoed unchanged |
 | 9 | `DISCONNECT` | both | sealed | Empty; the session is ending on purpose, so do not reconnect |
@@ -52,7 +52,7 @@ An individual payload is capped at 8 MiB. After decryption the receiver applies 
 
 <div align="justify">
 
-A `CONFIG` payload contains `width`, `height`, `videoCodec` (`h264`, `h265`, or `av1`, and only a codec the TV listed in `PAIR_INFO`), `audioCodec` (`opus` or `pcm_s16le`, matching the TV's `audioCodecs` list; defaults to `pcm_s16le` for 1.1.0 peers), `audioSampleRate` (48000), `audioChannels` (2), `fps` (30, 60, or 120), `bitrateMbps` (2 to 100) and `systemAudio`. Width and height must be even and between 64 and 4096. Parameter sets travel in the encoder's Annex-B keyframes. The sender resends `CONFIG` after a reconnect and may send it again at any time (for example on live resolution, FPS, or source switches); the TV restarts its decoder when the size or codec changes.
+A `CONFIG` payload contains `width`, `height`, `videoCodec` (`h264`, `h265`, or `av1`, and only a codec the TV listed in `PAIR_INFO`), `audioCodec` (`opus`, `pcm_s24le` on Android 12+, or `pcm_s16le`, matching the TV's `audioCodecs` list; defaults to `pcm_s16le` for 1.1.0 peers), `audioSampleRate` (48000), `audioChannels` (2), `fps` (30, 60, or 120), `bitrateMbps` (2 to 100) and `systemAudio`. Width and height must be even and between 64 and 4096. Parameter sets travel in the encoder's Annex-B keyframes. The sender resends `CONFIG` after a reconnect and may send it again at any time (for example on live resolution, FPS, or source switches); the TV restarts its decoder when the size or codec changes.
 
 </div>
 

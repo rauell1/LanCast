@@ -57,7 +57,7 @@ const MAX_VIDEO_QUEUE_BYTES = 2 * 1024 * 1024;
 const VIDEO_FRAGMENT_THRESHOLD = 48 * 1024;
 const VIDEO_FRAGMENT_SLICE = 32 * 1024;
 const KNOWN_CODECS: VideoCodecName[] = ["h264", "h265", "av1"];
-const KNOWN_AUDIO_CODECS: AudioCodecName[] = ["opus", "pcm_s16le"];
+const KNOWN_AUDIO_CODECS: AudioCodecName[] = ["opus", "pcm_s24le", "pcm_s16le"];
 
 const idleStatus = (message: string): CastStatus => ({
   connected: false,
