@@ -2,7 +2,7 @@
 
 All notable changes to LanCast are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
-## [1.4.0] (unreleased)
+## [1.4.0]
 
 ### Improved
 - **Off-main-thread WebCodecs video worker & `contentHint`:** Moved video frame reading, pacing, scaling, and encoding into a dedicated module worker (`videoWorker.ts`) with automatic fallback, and set `videoTrack.contentHint` (`"detail"` for 30 FPS desktop/text, `"motion"` for 60/120 FPS video/gaming).
