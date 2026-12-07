@@ -2,6 +2,15 @@
 
 All notable changes to LanCast are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.4.0]
+
+### Improved
+- **Off-main-thread WebCodecs video worker & `contentHint`:** Moved video frame reading, pacing, scaling, and encoding into a dedicated module worker (`videoWorker.ts`) with automatic fallback, and set `videoTrack.contentHint` (`"detail"` for 30 FPS desktop/text, `"motion"` for 60/120 FPS video/gaming).
+- **Adaptive resolution & FPS stepping with hysteresis:** When Wi-Fi remains congested at the bitrate floor, `AdaptiveBitrateController` steps down FPS and then resolution to protect audio continuity, then steps back up once the link stays calm.
+- **Studio audio & battery awareness:** Added **Opus 510 kbps Studio** (`opus_510`) and **Lossless 24-bit PCM** (`pcm_s24le` on Android 12+ TVs), plus Electron `powerMonitor` battery detection with a one-click 30 FPS power-saving prompt on laptops.
+- **Network check & troubleshooting guide:** Added a built-in **Test my network** latency check that recommends and applies the best preset, plus a dedicated [Troubleshooting Guide](https://rauell1.github.io/LanCast/troubleshooting.html) on GitHub Pages.
+- **CI soak test & optional Windows code signing:** Added an automated multi-blip A/V soak test (`tests/soak.test.ts`) and optional `WIN_CSC_LINK` / `WIN_CSC_KEY_PASSWORD` signing environment variables in `.github/workflows/release.yml`.
+
 ## [1.3.0]
 
 ### Smooth Video & Audio Pipeline

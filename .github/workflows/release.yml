@@ -101,6 +101,9 @@ jobs:
         run: npm pkg set version="${GITHUB_REF_NAME#v}"
       - name: Package portable EXE and NSIS installer
         working-directory: windows-sender
+        env:
+          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
         run: npm run dist:win
       - name: Upload Windows release files
         uses: actions/upload-artifact@v4

@@ -155,7 +155,11 @@ class MainActivity : ComponentActivity() {
                     "h265" -> "H.265"
                     else -> "H.264"
                 }
-                val aLabel = if (audioCodec == AudioStreamPlayer.CODEC_OPUS) "Opus" else "PCM"
+                val aLabel = when (audioCodec) {
+                    AudioStreamPlayer.CODEC_OPUS -> "Opus"
+                    AudioStreamPlayer.CODEC_PCM24 -> "PCM 24-bit"
+                    else -> "PCM"
+                }
                 runOnUiThread {
                     matchDisplayRefreshRate(fps)
                     uiState = uiState.copy(

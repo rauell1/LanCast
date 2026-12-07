@@ -69,10 +69,13 @@ export function codecLabel(codec: VideoCodecName): string {
 /** Audio codecs to try, best first, given the user's preference and what the TV can decode. */
 export function audioCodecCandidates(preference: AudioCodecPreference, receiverAudioCodecs: readonly AudioCodecName[]): AudioCodecName[] {
   const supported = receiverAudioCodecs.length ? receiverAudioCodecs : (["pcm_s16le"] as const);
+  if (preference === "pcm_s24le") return supported.includes("pcm_s24le") ? ["pcm_s24le", "pcm_s16le"] : ["pcm_s16le"];
   if (preference === "pcm_s16le") return ["pcm_s16le"];
   return supported.includes("opus") ? ["opus", "pcm_s16le"] : ["pcm_s16le"];
 }
 
-export function audioCodecLabel(codec: AudioCodecName): string {
-  return codec === "opus" ? "Opus 256 kbps Hi-Fi" : "PCM 16-bit";
+export function audioCodecLabel(codec: AudioCodecName, opusBitrateKbps = 256): string {
+  if (codec === "pcm_s24le") return "Lossless PCM 24-bit";
+  if (codec === "opus") return opusBitrateKbps >= 500 ? "Opus 510 kbps Studio" : "Opus 256 kbps Hi-Fi";
+  return "Lossless PCM 16-bit";
 }

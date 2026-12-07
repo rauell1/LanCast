@@ -7,6 +7,7 @@ interface Props {
   receiverCodecs: VideoCodecName[];
   receiverAudioCodecs: AudioCodecName[];
   casting: boolean;
+  onBattery?: boolean;
 }
 
 const presets: Array<{ id: string; label: string; detail: string; patch: Partial<StreamSettings> }> = [
@@ -25,8 +26,10 @@ const codecs: Array<{ value: CodecPreference; label: string }> = [
 
 const audioCodecs: Array<{ value: AudioCodecPreference; label: string }> = [
   { value: "auto", label: "Auto" },
-  { value: "opus", label: "Opus Hi-Fi" },
-  { value: "pcm_s16le", label: "PCM" },
+  { value: "opus", label: "Opus 256k" },
+  { value: "opus_510", label: "Opus 510k" },
+  { value: "pcm_s24le", label: "PCM 24-bit" },
+  { value: "pcm_s16le", label: "PCM 16-bit" },
 ];
 
 const baseResolutions: Array<{ value: StreamSettings["resolution"]; label: string; detail: string }> = [
@@ -38,7 +41,7 @@ const baseResolutions: Array<{ value: StreamSettings["resolution"]; label: strin
 
 const frameRates: readonly CaptureFps[] = [30, 60, 120];
 
-export function StreamSettingsPanel({ settings, onChange, receiverCodecs, receiverAudioCodecs, casting }: Props) {
+export function StreamSettingsPanel({ settings, onChange, receiverCodecs, receiverAudioCodecs, casting, onBattery = false }: Props) {
   const [showAdvanced, setShowAdvanced] = useState(false);
   const set = (change: Partial<StreamSettings>) => onChange({ ...settings, ...change });
   const codecNames = receiverCodecs.map((codec) => codec === "av1" ? "AV1" : codec === "h265" ? "H.265" : "H.264").join(", ");
@@ -78,6 +81,17 @@ export function StreamSettingsPanel({ settings, onChange, receiverCodecs, receiv
         <span className="switch"><input type="checkbox" checked={settings.autoStart} onChange={(event) => set({ autoStart: event.target.checked })} /><span className="switch-track" /></span>
       </label>
 
+      {onBattery && (
+        <div className="warning-inline" style={{ marginTop: 10, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+          <span>Running on battery. 30 FPS lowers laptop power draw.</span>
+          {settings.fps > 30 && (
+            <button className="button button-quiet small-button" onClick={() => set({ fps: 30, bitrateMbps: Math.min(settings.bitrateMbps, 10) })}>
+              Use 30 FPS
+            </button>
+          )}
+        </div>
+      )}
+
       <button
         className="disclosure-toggle"
         onClick={() => setShowAdvanced((open) => !open)}
@@ -101,7 +115,7 @@ export function StreamSettingsPanel({ settings, onChange, receiverCodecs, receiv
             <div className="latency-icon">4K</div>
             <div className="audio-copy">
               <strong>Enable 4K (2160p) option</strong>
-              <span>Optional — only enable if both your PC and TV decode 4K</span>
+              <span>Optional: only enable if both your PC and TV decode 4K</span>
             </div>
             <span className="switch"><input type="checkbox" checked={settings.allow4k} onChange={(event) => toggle4k(event.target.checked)} /><span className="switch-track" /></span>
           </label>
@@ -123,7 +137,7 @@ export function StreamSettingsPanel({ settings, onChange, receiverCodecs, receiv
             </div>
           </div>
           <div className="setting-block">
-            <div className="subheading"><span>Audio codec</span><span className="muted">{receiverAudioCodecs.includes("opus") ? "Opus 256 kbps full-band stereo" : "TV accepts PCM 16-bit"}</span></div>
+            <div className="subheading"><span>Audio codec</span><span className="muted">{receiverAudioCodecs.includes("pcm_s24le") ? "Opus up to 510k or Lossless 24-bit PCM" : receiverAudioCodecs.includes("opus") ? "Opus up to 510 kbps full-band stereo" : "TV accepts PCM 16-bit"}</span></div>
             <div className="segmented-control">
               {audioCodecs.map((item) => <button key={item.value} className={settings.audioCodec === item.value ? "active" : ""} onClick={() => set({ audioCodec: item.value })}>{item.label}</button>)}
             </div>

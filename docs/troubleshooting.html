@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LanCast Troubleshooting Guide</title>
+  <meta name="description" content="Fix common Wi-Fi discovery, audio, refresh rate, and DRM issues with LanCast for Windows and Android TV." />
+  <style>
+    :root {
+      --bg: #0a0b10;
+      --panel: #11131c;
+      --panel-2: #161926;
+      --border: #252838;
+      --text: #f2f3f8;
+      --muted: #989cb0;
+      --accent: #7885ff;
+      --green: #68dca6;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      color: var(--text);
+      background: radial-gradient(ellipse at 50% -15%, rgba(105, 119, 255, 0.16), transparent 52%), var(--bg);
+      line-height: 1.6;
+    }
+    a { color: #a7b0ff; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .container { max-width: 920px; margin: 0 auto; padding: 0 24px 64px; }
+    header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 24px 0; border-bottom: 1px solid rgba(255,255,255,0.07);
+    }
+    .brand { display: flex; align-items: center; gap: 12px; color: var(--text); }
+    .brand:hover { text-decoration: none; }
+    .logo {
+      width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center;
+      background: #1a1e37; border: 1px solid #353b70;
+    }
+    .brand-name { font-size: 19px; font-weight: 800; letter-spacing: -0.4px; }
+    .brand-tag { font-size: 10px; font-weight: 700; letter-spacing: 1.3px; color: var(--muted); text-transform: uppercase; }
+    .btn-back {
+      display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px;
+      border-radius: 10px; font-size: 13px; font-weight: 600;
+      background: var(--panel-2); border: 1px solid #303449; color: #dfe2f0;
+    }
+    .btn-back:hover { background: #202438; text-decoration: none; }
+    h1 { font-size: clamp(28px, 4vw, 40px); margin: 36px 0 10px; letter-spacing: -1px; }
+    .lead { color: var(--muted); font-size: 15px; margin: 0 0 32px; max-width: 680px; }
+    .guide-grid { display: grid; gap: 18px; }
+    .card {
+      background: linear-gradient(155deg, rgba(22,25,38,0.98), rgba(14,16,24,0.98));
+      border: 1px solid var(--border); border-radius: 16px; padding: 22px 24px;
+    }
+    .card h2 { margin: 0 0 8px; font-size: 18px; letter-spacing: -0.2px; }
+    .card p { margin: 0 0 10px; color: var(--muted); font-size: 14px; }
+    .card ul { margin: 0; padding-left: 20px; color: var(--muted); font-size: 14px; }
+    .card li { margin-bottom: 6px; }
+    .card strong { color: var(--text); }
+    code {
+      background: rgba(120,133,255,0.12); color: #c7ceff;
+      padding: 2px 6px; border-radius: 6px; font-size: 12.5px;
+    }
+    footer {
+      margin-top: 48px; padding-top: 20px; border-top: 1px solid rgba(255,255,255,0.07);
+      display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px;
+      font-size: 12px; color: #7c8094;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <a class="brand" href="./index.html">
+        <div class="logo" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 36 36">
+            <rect x="2" y="2" width="32" height="32" rx="10" fill="#6d7cff" />
+            <path d="M14 10v16l13-8z" fill="#ffffff" />
+          </svg>
+        </div>
+        <div>
+          <div class="brand-name">LanCast</div>
+          <div class="brand-tag">Troubleshooting Guide</div>
+        </div>
+      </a>
+      <a class="btn-back" href="./index.html">Back to Downloads</a>
+    </header>
+
+    <h1>Troubleshooting</h1>
+    <p class="lead">
+      Quick fixes for the most common Wi-Fi discovery, smoothness, audio, and DRM questions on Windows PC and Android TV.
+    </p>
+
+    <div class="guide-grid">
+      <section class="card" id="discovery">
+        <h2>1. PC cannot find the TV on Wi-Fi</h2>
+        <p>LanCast uses mDNS, UDP port <code>8990</code>, and TCP port <code>8989</code> to discover and pair with your TV on the local network.</p>
+        <ul>
+          <li><strong>Check AP / Client Isolation:</strong> Guest Wi-Fi networks and some router settings block devices from talking to each other. Connect both the PC and TV to your main private Wi-Fi.</li>
+          <li><strong>Avoid Double-NAT or VPNs:</strong> Turn off split-tunnel VPNs on the PC, and make sure both devices are behind the same router (not one on a mesh sub-router and one on the ISP modem).</li>
+          <li><strong>Use Manual IP:</strong> Enter the IP address shown on the TV screen directly into LanCast on Windows and click <strong>Connect over Wi-Fi</strong>. Once paired, LanCast remembers the TV automatically.</li>
+          <li><strong>Windows Firewall:</strong> If prompted on first launch, allow LanCast on Private networks (TCP <code>8989</code> and UDP <code>8990</code>).</li>
+        </ul>
+      </section>
+
+      <section class="card" id="wifi">
+        <h2>2. Stuttering, lag, or dropped frames</h2>
+        <p>Use the built-in <strong>Test network</strong> button inside LanCast while connected to your TV to measure your link and pick the best preset.</p>
+        <ul>
+          <li><strong>Prefer 5 GHz Wi-Fi or Ethernet:</strong> 2.4 GHz Wi-Fi is crowded and adds jitter. Moving either the TV or PC to 5 GHz Wi-Fi or wired Ethernet makes a huge difference.</li>
+          <li><strong>Keep Adaptive Quality enabled:</strong> LanCast automatically lowers bitrate, FPS, or resolution during Wi-Fi congestion while keeping audio uninterrupted, then steps back up when the network clears.</li>
+          <li><strong>Try USB / ADB mode:</strong> For zero wireless interference, connect your PC to the TV over USB with ADB debugging enabled and select <strong>Connect via USB</strong>.</li>
+        </ul>
+      </section>
+
+      <section class="card" id="refresh-4k">
+        <h2>3. Black screen or blank video on 4K / high FPS</h2>
+        <p>Many older Android TV sticks and budget TVs only hardware-decode up to 1080p at 60 FPS.</p>
+        <ul>
+          <li><strong>Use 1080p 60 FPS (Default):</strong> LanCast defaults to 1080p 60 FPS with 4K kept as an optional switch under <em>Customize resolution, FPS &amp; codecs</em>.</li>
+          <li><strong>Switch video codec:</strong> If your TV struggles with AV1 or H.265, pick <strong>H.264</strong> under Video codec for the widest hardware decoder compatibility.</li>
+          <li><strong>Match TV refresh rate:</strong> LanCast automatically requests 60 Hz or 30 Hz on Android TV 6+ to match your stream and avoid judder.</li>
+        </ul>
+      </section>
+
+      <section class="card" id="audio">
+        <h2>4. Audio plays on PC, sounds tinny, or is out of sync</h2>
+        <ul>
+          <li><strong>TV-only audio:</strong> When <em>Cast computer audio</em> is switched on, LanCast uses Windows loopback-with-mute so sound plays only on the TV and returns to your PC speakers as soon as you switch it off or stop casting.</li>
+          <li><strong>Hi-Fi &amp; Lossless codecs:</strong> LanCast defaults to <strong>Opus 256 kbps</strong> full-band stereo. For studio audio over strong Wi-Fi or Ethernet, choose <strong>Opus 510k</strong> or <strong>PCM 24-bit</strong> (Android 12+ TVs).</li>
+          <li><strong>Lip-sync adjustment:</strong> Press the Left or Right D-pad buttons on your TV remote while casting (or open the TV overlay) to nudge A/V sync in 10 ms steps.</li>
+        </ul>
+      </section>
+
+      <section class="card" id="drm">
+        <h2>5. Protected streaming apps show a black window (DRM / HDCP)</h2>
+        <p>Windows protects Widevine/PlayReady DRM video surfaces (Netflix, Disney+, Prime Video, Apple TV+) from screen capture by design.</p>
+        <ul>
+          <li>LanCast never bypasses DRM. For protected streaming apps, use the native app on your Android TV or connect via a physical HDMI cable.</li>
+          <li>For browsers showing a black window on non-DRM tabs, disable hardware acceleration in the browser or cast the full display instead of a single window.</li>
+        </ul>
+      </section>
+    </div>
+
+    <footer>
+      <span>LanCast · Free and open source (MIT)</span>
+      <span><a href="./index.html">Downloads</a> · <a href="https://github.com/rauell1/LanCast">GitHub</a> · <a href="https://github.com/rauell1/LanCast/issues">Report an issue</a></span>
+    </footer>
+  </div>
+</body>
+</html>

@@ -4,7 +4,7 @@ import { DrmTroubleshooter } from "./components/DrmTroubleshooter";
 import { SourcePicker } from "./components/SourcePicker";
 import { StreamSettingsPanel } from "./components/StreamSettings";
 import { TelemetryChart, type TelemetryPoint } from "./components/TelemetryChart";
-import { AdaptiveBitrateController } from "./adaptiveBitrate";
+import { AdaptiveBitrateController, computeSteppedQuality } from "./adaptiveBitrate";
 import { audioCodecLabel, codecLabel } from "./codecs";
 import { startCapture, type CaptureSession } from "./encoder";
 import {
@@ -72,7 +72,14 @@ function loadSavedSettings(): StreamSettings {
       ? Math.min(100, Math.max(2, Math.round(parsed.bitrateMbps)))
       : initialSettings.bitrateMbps;
     const codec = parsed.codec === "av1" || parsed.codec === "h264" || parsed.codec === "h265" || parsed.codec === "auto" ? parsed.codec : "auto";
-    const audioCodec = parsed.audioCodec === "opus" || parsed.audioCodec === "pcm_s16le" || parsed.audioCodec === "auto" ? parsed.audioCodec : "auto";
+    const audioCodec =
+      parsed.audioCodec === "opus" ||
+      parsed.audioCodec === "opus_510" ||
+      parsed.audioCodec === "pcm_s24le" ||
+      parsed.audioCodec === "pcm_s16le" ||
+      parsed.audioCodec === "auto"
+        ? parsed.audioCodec
+        : "auto";
     return {
       resolution,
       fps,
@@ -133,6 +140,9 @@ export default function App() {
   const [activePipeline, setActivePipeline] = useState<string | null>(null);
   const [telemetry, setTelemetry] = useState<TelemetryPoint[]>([]);
   const [paused, setPaused] = useState(false);
+  const [onBattery, setOnBattery] = useState(false);
+  const [testingNetwork, setTestingNetwork] = useState(false);
+  const [networkAdvice, setNetworkAdvice] = useState<{ label: string; summary: string; patch: Partial<StreamSettings> } | null>(null);
 
   const captureRef = useRef<CaptureSession | null>(null);
   const usbSerialRef = useRef<string | null>(null);
@@ -195,7 +205,7 @@ export default function App() {
     return () => { active = false; };
   }, [selectedSourceId, settings.systemAudio]);
 
-  const hotSwapCapture = useCallback(async (nextSourceId: string, nextSettings: StreamSettings) => {
+  const hotSwapCapture = useCallback(async (nextSourceId: string, nextSettings: StreamSettings, keepController = false) => {
     const previous = captureRef.current;
     if (!previous || !statusRef.current.paired || swappingRef.current || !nextSourceId) return;
     swappingRef.current = true;
@@ -218,12 +228,20 @@ export default function App() {
       );
       if (wasPaused) stream.pause();
       captureRef.current = stream;
-      controllerRef.current = nextSettings.adaptive ? new AdaptiveBitrateController(nextSettings.bitrateMbps) : null;
+      if (!keepController) {
+        controllerRef.current = nextSettings.adaptive ? new AdaptiveBitrateController(nextSettings.bitrateMbps) : null;
+      }
       setLiveBitrate(stream.bitrateMbps);
       setActiveCodec(codecLabel(stream.codec));
-      setActiveAudioCodec(stream.audioAvailable ? audioCodecLabel(stream.audioCodec) : "Video only");
+      setActiveAudioCodec(stream.audioAvailable ? audioCodecLabel(stream.audioCodec, stream.opusBitrateKbps) : "Video only");
       setAudioActive(stream.audioAvailable);
-      setActivePipeline(stream.capturePipeline === "direct" ? "Direct GPU TrackProcessor" : "Video fallback");
+      setActivePipeline(
+        stream.capturePipeline === "worker"
+          ? "Off-Thread Worker GPU"
+          : stream.capturePipeline === "direct"
+            ? "Direct GPU TrackProcessor"
+            : "Video fallback",
+      );
       setPaused(stream.paused);
       setNotice("");
     } catch (error) {
@@ -347,6 +365,10 @@ export default function App() {
     const stopUpdateProgress = window.lancast.system.onUpdateProgress((progress) => {
       setUpdateProgress(progress);
     });
+    const stopPowerState = window.lancast.system.onPowerState((battery) => {
+      setOnBattery(battery);
+    });
+    void window.lancast.system.getPowerState().then((battery) => setOnBattery(battery)).catch(() => undefined);
     void refreshSources();
     void refreshAdb();
     void refreshTrusted();
@@ -357,7 +379,7 @@ export default function App() {
     void window.lancast.system.checkForUpdates()
       .then((result) => { if (result.updateAvailable) setUpdateResult(result); })
       .catch(() => undefined);
-    return () => { stopStatus(); stopDiscovery(); stopControl(); stopTray(); stopUpdateProgress(); };
+    return () => { stopStatus(); stopDiscovery(); stopControl(); stopTray(); stopUpdateProgress(); stopPowerState(); };
   }, [refreshSources, refreshAdb, refreshTrusted, handleRemote, togglePause, stopCasting]);
 
   // Smooth live audio meter while casting (only triggers React state update when level moves meaningfully).
@@ -417,9 +439,26 @@ export default function App() {
         capture.setBitrate(next);
         setLiveBitrate(next);
       }
+      const step = controller.consumeQualityStep();
+      if (step.action !== "none" && !swappingRef.current) {
+        const base = settingsRef.current;
+        const effective = computeSteppedQuality({ maxHeight: base.resolution, fps: base.fps }, step.tier);
+        const effectiveSettings: StreamSettings = {
+          ...base,
+          resolution: effective.maxHeight as CaptureResolution,
+          fps: effective.fps as StreamSettings["fps"],
+          bitrateMbps: Math.max(2, Math.round(controller.bitrateMbps)),
+        };
+        setNotice(
+          step.action === "step-down"
+            ? `Wi-Fi is congested; stepping stream down to ${effective.maxHeight}p ${effective.fps} FPS to keep audio smooth.`
+            : `Wi-Fi recovered; stepping stream back up to ${effective.maxHeight}p ${effective.fps} FPS.`,
+        );
+        void hotSwapCapture(selectedSourceRef.current, effectiveSettings, true);
+      }
     }, 1_000);
     return () => window.clearInterval(timer);
-  }, [casting]);
+  }, [casting, hotSwapCapture]);
 
   const onSettingsChange = (next: StreamSettings) => {
     const prev = settingsRef.current;
@@ -563,9 +602,15 @@ export default function App() {
       controllerRef.current = settingsRef.current.adaptive ? new AdaptiveBitrateController(settingsRef.current.bitrateMbps) : null;
       setLiveBitrate(stream.bitrateMbps);
       setActiveCodec(codecLabel(stream.codec));
-      setActiveAudioCodec(stream.audioAvailable ? audioCodecLabel(stream.audioCodec) : "Video only");
+      setActiveAudioCodec(stream.audioAvailable ? audioCodecLabel(stream.audioCodec, stream.opusBitrateKbps) : "Video only");
       setAudioActive(stream.audioAvailable);
-      setActivePipeline(stream.capturePipeline === "direct" ? "Direct GPU TrackProcessor" : "Video fallback");
+      setActivePipeline(
+        stream.capturePipeline === "worker"
+          ? "Off-Thread Worker GPU"
+          : stream.capturePipeline === "direct"
+            ? "Direct GPU TrackProcessor"
+            : "Video fallback",
+      );
       setTelemetry([]);
       setPaused(false);
       setCasting(true);
@@ -622,6 +667,43 @@ export default function App() {
     setNotice("Performance log exported (no PIN, tokens, keys, or screen content included).");
   };
 
+  const runNetworkTest = async () => {
+    if (!statusRef.current.paired || testingNetwork) return;
+    setTestingNetwork(true);
+    setNetworkAdvice(null);
+    const samples: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      const val = statusRef.current.latencyMs;
+      if (val !== null && Number.isFinite(val)) samples.push(val);
+      if (i < 4) await new Promise((resolve) => window.setTimeout(resolve, 500));
+    }
+    setTestingNetwork(false);
+    if (samples.length === 0) {
+      setNotice("Could not measure TV latency yet. Wait a couple of seconds after connecting and try again.");
+      return;
+    }
+    const avgMs = samples.reduce((a, b) => a + b, 0) / samples.length;
+    if (avgMs < 8) {
+      setNetworkAdvice({
+        label: "Apply Best quality",
+        summary: `Fast local link (${avgMs.toFixed(1)} ms one-way). Recommended: 1080p 60 FPS at 28 Mbps.`,
+        patch: { resolution: 1080, fps: 60, bitrateMbps: 28, lowLatency: false, adaptive: true, codec: "auto", audioCodec: "opus" },
+      });
+    } else if (avgMs < 20) {
+      setNetworkAdvice({
+        label: "Apply Smooth",
+        summary: `Good Wi-Fi link (${avgMs.toFixed(1)} ms one-way). Recommended: 1080p 60 FPS at 14 Mbps adaptive.`,
+        patch: { resolution: 1080, fps: 60, bitrateMbps: 14, lowLatency: false, adaptive: true, codec: "auto", audioCodec: "opus" },
+      });
+    } else {
+      setNetworkAdvice({
+        label: "Apply Weak Wi-Fi",
+        summary: `High Wi-Fi latency (${avgMs.toFixed(1)} ms one-way). Recommended: 720p 30 FPS at 6 Mbps adaptive.`,
+        patch: { resolution: 720, fps: 30, bitrateMbps: 6, lowLatency: false, adaptive: true, codec: "auto", audioCodec: "opus" },
+      });
+    }
+  };
+
   const pairedDeviceName = status.receiverName ?? devices.find((device) => device.id === selectedDeviceId)?.name;
   const forgetReceiver = async (receiverId: string) => {
     await window.lancast.trust.forget(receiverId).catch(() => undefined);
@@ -644,6 +726,7 @@ export default function App() {
         <div className="topbar-actions">
           <span className="privacy-indicator"><span>●</span> {status.paired ? "Encrypted local connection" : "Local connection"}</span>
           <button className="button button-quiet small-button" onClick={() => void checkUpdates()} disabled={checkingUpdate}>{checkingUpdate ? "Checking…" : "Check updates"}</button>
+          <button className="button button-quiet small-button" onClick={() => void window.lancast.system.openExternal("https://rauell1.github.io/LanCast/troubleshooting.html")}>Troubleshooting</button>
           <button className="button button-quiet small-button" onClick={() => void window.lancast.system.openDisplaySettings()}>HDMI help</button>
         </div>
       </header>
@@ -733,6 +816,7 @@ export default function App() {
             receiverCodecs={status.codecs}
             receiverAudioCodecs={status.audioCodecs}
             casting={casting}
+            onBattery={onBattery}
           />
           <div className="live-status panel">
             <div className="live-status-head"><span className="live-label"><span className={casting ? "live-pulse" : "live-idle"} />{casting ? (paused ? "PAUSED" : "LIVE STREAM") : "SESSION STATUS"}</span><span className="muted">LAN</span></div>
@@ -743,6 +827,28 @@ export default function App() {
             {casting && <div className="stat-row"><span>Capture</span><strong>{activePipeline ?? "n/a"}</strong></div>}
             {casting && <div className="stat-row"><span>{settings.adaptive ? "Live bitrate (adaptive)" : "Live bitrate"}</span><strong>{liveBitrate === null ? "n/a" : `${liveBitrate.toFixed(1)} Mbps`}</strong></div>}
             {status.paired && <div className="stat-row"><span>Link</span><strong>{status.trusted ? "Encrypted · trusted TV" : "Encrypted"}</strong></div>}
+            {status.paired && (
+              <div className="button-row" style={{ marginTop: 10 }}>
+                <button className="button button-quiet small-button" onClick={() => void runNetworkTest()} disabled={testingNetwork}>
+                  {testingNetwork ? "Testing network…" : "Test my network"}
+                </button>
+              </div>
+            )}
+            {networkAdvice && (
+              <div className="warning-inline" style={{ marginTop: 8, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                <span>{networkAdvice.summary}</span>
+                <button
+                  className="button button-primary small-button"
+                  onClick={() => {
+                    onSettingsChange({ ...settingsRef.current, ...networkAdvice.patch });
+                    setNetworkAdvice(null);
+                    setNotice("Recommended network preset applied.");
+                  }}
+                >
+                  {networkAdvice.label}
+                </button>
+              </div>
+            )}
             {casting && <TelemetryChart points={telemetry.slice(-30)} backPressure={status.backPressure} onExportLog={exportPerfLog} />}
             {casting && (
               <div className="button-row" style={{ marginTop: 10 }}>

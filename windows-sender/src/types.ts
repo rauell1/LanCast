@@ -3,8 +3,8 @@ export const TEST_PATTERN_SOURCE_ID = "lancast:test-pattern";
 export type SourceKind = "screen" | "window";
 export type VideoCodecName = "h264" | "h265" | "av1";
 export type CodecPreference = "auto" | VideoCodecName;
-export type AudioCodecName = "opus" | "pcm_s16le";
-export type AudioCodecPreference = "auto" | AudioCodecName;
+export type AudioCodecName = "opus" | "pcm_s16le" | "pcm_s24le";
+export type AudioCodecPreference = "auto" | "opus" | "opus_510" | "pcm_s16le" | "pcm_s24le";
 export type CaptureResolution = 540 | 720 | 1080 | 1440 | 2160;
 export type CaptureFps = 30 | 60 | 120;
 export type RemoteAction = "pause" | "resume" | "quality-up" | "quality-down" | "keyframe";
@@ -137,6 +137,8 @@ export interface LanCastApi {
     checkForUpdates(): Promise<UpdateCheckResult>;
     installUpdate(downloadUrl: string, assetName?: string | null): Promise<string>;
     onUpdateProgress(callback: (progress: UpdateProgress) => void): () => void;
+    onPowerState(callback: (onBattery: boolean) => void): () => void;
+    getPowerState(): Promise<boolean>;
     openExternal(url: string): Promise<void>;
   };
 }
