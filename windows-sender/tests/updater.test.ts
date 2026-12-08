@@ -17,6 +17,7 @@ describe("GitHub release updater", () => {
       json: async () => ({
         tag_name: "v1.3.0",
         html_url: "https://github.com/rauell1/LanCast/releases/tag/v1.3.0",
+        body: "## What's Changed\n- Smooth 60 FPS video pacing\n- Lossless audio",
         assets: [
           {
             name: "LanCast-Windows-Setup-1.3.0.exe",
@@ -32,5 +33,6 @@ describe("GitHub release updater", () => {
     expect(result.releaseUrl).toBe("https://github.com/rauell1/LanCast/releases/tag/v1.3.0");
     expect(result.assetName).toBe("LanCast-Windows-Setup-1.3.0.exe");
     expect(result.downloadUrl).toBe("https://github.com/rauell1/LanCast/releases/download/v1.3.0/LanCast-Windows-Setup-1.3.0.exe");
+    expect(result.releaseNotes).toContain("Smooth 60 FPS video pacing");
   });
 });

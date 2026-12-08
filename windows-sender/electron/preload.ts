@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type {
   AdbDevice,
+  AppPrefs,
   CaptureSource,
   CastStatus,
   LanCastApi,
@@ -89,6 +90,8 @@ const api: LanCastApi = {
     },
     openExternal: (url) => ipcRenderer.invoke("system:openExternal", url) as Promise<void>,
     getPowerState: () => ipcRenderer.invoke("system:getPowerState") as Promise<boolean>,
+    getAppPrefs: () => ipcRenderer.invoke("system:getAppPrefs") as Promise<AppPrefs>,
+    setAppPrefs: (prefs) => ipcRenderer.invoke("system:setAppPrefs", prefs) as Promise<AppPrefs>,
     onPowerState: (callback) => {
       const listener = (_event: Electron.IpcRendererEvent, value: boolean) => callback(value);
       ipcRenderer.on("system:powerState", listener);

@@ -113,9 +113,75 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  macos:
+    name: Build macOS packages
+    runs-on: macos-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: windows-sender/package-lock.json
+      - name: Install dependencies
+        working-directory: windows-sender
+        run: npm ci
+      - name: Match the app version to the release tag
+        working-directory: windows-sender
+        shell: bash
+        run: npm pkg set version="${GITHUB_REF_NAME#v}"
+      - name: Package macOS DMG and ZIP
+        working-directory: windows-sender
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+        run: npm run dist:mac
+      - name: Upload macOS release files
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: |
+            windows-sender/release/*.dmg
+            windows-sender/release/*.zip
+          if-no-files-found: error
+          retention-days: 3
+
+  linux:
+    name: Build Linux packages
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: windows-sender/package-lock.json
+      - name: Install dependencies
+        working-directory: windows-sender
+        run: npm ci
+      - name: Match the app version to the release tag
+        working-directory: windows-sender
+        shell: bash
+        run: npm pkg set version="${GITHUB_REF_NAME#v}"
+      - name: Package Linux AppImage and DEB
+        working-directory: windows-sender
+        run: npm run dist:linux
+      - name: Upload Linux release files
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: |
+            windows-sender/release/*.AppImage
+            windows-sender/release/*.deb
+          if-no-files-found: error
+          retention-days: 3
+
   publish:
     name: Publish GitHub Release
-    needs: [android, windows]
+    needs: [android, windows, macos, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -129,6 +195,16 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: release-windows
+          path: release-assets
+      - name: Download macOS packages
+        uses: actions/download-artifact@v4
+        with:
+          name: release-macos
+          path: release-assets
+      - name: Download Linux packages
+        uses: actions/download-artifact@v4
+        with:
+          name: release-linux
           path: release-assets
       - name: Create SHA-256 checksums
         shell: bash

@@ -40,6 +40,7 @@ fun StandbyScreen(
     status: String,
     updateStatus: String,
     availableUpdateVersion: String? = null,
+    availableUpdateNotes: String = "",
     trustedSenders: List<TrustedSender>,
     onRenameDevice: (String) -> Unit,
     onCheckUpdate: () -> Unit,
@@ -148,6 +149,10 @@ fun StandbyScreen(
             if (updateStatus.isNotBlank()) {
                 Spacer(Modifier.height(10.dp))
                 Text(updateStatus, color = Color(0xFFBFC6FF), fontSize = 14.sp, lineHeight = 20.sp)
+            }
+            if (availableUpdateNotes.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text("What's new: $availableUpdateNotes", color = Color(0xFF9EA2B5), fontSize = 13.sp, lineHeight = 18.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.height(16.dp))
             Text("Protected streaming services may block screen capture. LanCast does not bypass DRM or HDCP.", color = Color(0xFF858897), fontSize = 13.sp, lineHeight = 19.sp)

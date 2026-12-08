@@ -7,7 +7,7 @@ export type AudioCodecName = "opus" | "pcm_s16le" | "pcm_s24le";
 export type AudioCodecPreference = "auto" | "opus" | "opus_510" | "pcm_s16le" | "pcm_s24le";
 export type CaptureResolution = 540 | 720 | 1080 | 1440 | 2160;
 export type CaptureFps = 30 | 60 | 120;
-export type RemoteAction = "pause" | "resume" | "quality-up" | "quality-down" | "keyframe";
+export type RemoteAction = "pause" | "resume" | "quality-up" | "quality-down" | "keyframe" | "mute-toggle";
 
 export interface CaptureSource {
   id: string;
@@ -33,6 +33,12 @@ export interface StreamSettings {
   audioCodec: AudioCodecPreference;
   allow4k: boolean;
   autoStart: boolean;
+  allowRemoteMute?: boolean;
+}
+
+export interface AppPrefs {
+  launchOnStartup: boolean;
+  minimizeToTray: boolean;
 }
 
 export interface ReceiverStats {
@@ -87,6 +93,7 @@ export interface UpdateCheckResult {
   releaseUrl: string;
   downloadUrl?: string | null;
   assetName?: string | null;
+  releaseNotes?: string | null;
   message: string;
 }
 
@@ -139,6 +146,8 @@ export interface LanCastApi {
     onUpdateProgress(callback: (progress: UpdateProgress) => void): () => void;
     onPowerState(callback: (onBattery: boolean) => void): () => void;
     getPowerState(): Promise<boolean>;
+    getAppPrefs(): Promise<AppPrefs>;
+    setAppPrefs(prefs: Partial<AppPrefs>): Promise<AppPrefs>;
     openExternal(url: string): Promise<void>;
   };
 }
