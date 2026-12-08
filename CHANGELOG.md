@@ -2,7 +2,7 @@
 
 All notable changes to LanCast are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
-## [1.5.0] (unreleased)
+## [1.5.0]
 
 ### Improved
 - **Automatic hardware A/V sync & decoder recovery:** Smoothed `AudioTrack` hardware latency into `AudioStreamPlayer.masterClockOffsetNs()` so HDMI/soundbar lip-sync adjusts automatically, and added recoverable `MediaCodec.CodecException` flush + instant keyframe request in `HardwareVideoDecoder`.
