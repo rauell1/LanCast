@@ -152,13 +152,16 @@
 
       <article class="card">
         <span class="card-eyebrow">02 · Desktop Sender</span>
-        <h2>LanCast for Windows PC</h2>
-        <p>Hardware-accelerated AV1, H.265, and H.264 screen &amp; app-window casting with 256 kbps Opus TV-only audio and live preview thumbnails.</p>
+        <h2>LanCast for Desktop</h2>
+        <p>Hardware-accelerated AV1, H.265, and H.264 screen &amp; app-window casting with Opus up to 510 kbps, 24-bit PCM, and per-TV profiles.</p>
         <a id="win-setup" class="btn btn-primary" href="https://github.com/rauell1/LanCast/releases/latest">
           Download Windows Installer (.exe)
         </a>
         <div class="sub-links">
-          <a id="win-portable" href="https://github.com/rauell1/LanCast/releases/latest">Portable EXE (no install)</a>
+          <a id="win-portable" href="https://github.com/rauell1/LanCast/releases/latest">Windows Portable</a>
+          <a id="mac-dmg" href="https://github.com/rauell1/LanCast/releases/latest">macOS (.dmg)</a>
+          <a id="linux-appimage" href="https://github.com/rauell1/LanCast/releases/latest">Linux (.AppImage)</a>
+          <a id="linux-deb" href="https://github.com/rauell1/LanCast/releases/latest">Linux (.deb)</a>
           <a id="checksums" href="https://github.com/rauell1/LanCast/releases/latest">SHA256SUMS.txt</a>
         </div>
         <div class="meta-note">Recommended: use the Windows Installer so future updates download and install automatically inside LanCast.</div>
@@ -229,6 +232,9 @@
         const tv32 = find(/^LanCast-TV-armeabi-v7a\.apk$/i);
         const winSetup = find(/^LanCast-Windows-Setup-.*\.exe$/i);
         const winPort = find(/^LanCast-Windows-Portable-.*\.exe$/i);
+        const macDmg = find(/\.dmg$/i);
+        const linuxAppImage = find(/\.AppImage$/i);
+        const linuxDeb = find(/\.deb$/i);
         const sums = find(/^SHA256SUMS\.txt$/i);
 
         const mb = (a) => a && a.size ? " (" + (a.size / (1024 * 1024)).toFixed(1) + " MB)" : "";
@@ -236,7 +242,10 @@
         bind("tv-arm64", tv64, "64-bit arm64-v8a" + mb(tv64));
         bind("tv-armv7", tv32, "32-bit armeabi-v7a" + mb(tv32));
         bind("win-setup", winSetup, "Download Windows Installer " + tag + mb(winSetup));
-        bind("win-portable", winPort, "Portable EXE" + mb(winPort));
+        bind("win-portable", winPort, "Windows Portable" + mb(winPort));
+        bind("mac-dmg", macDmg, "macOS .dmg" + mb(macDmg));
+        bind("linux-appimage", linuxAppImage, "Linux .AppImage" + mb(linuxAppImage));
+        bind("linux-deb", linuxDeb, "Linux .deb" + mb(linuxDeb));
         bind("checksums", sums, "SHA256SUMS.txt");
 
         if (release.html_url) document.getElementById("release-link").href = release.html_url;

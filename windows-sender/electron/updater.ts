@@ -70,11 +70,21 @@ export async function checkGitHubRelease(currentVersion: string, fetchImpl: type
         message: `Could not check GitHub Releases (HTTP ${response.status}).`,
       };
     }
-    const data = (await response.json()) as { tag_name?: unknown; html_url?: unknown; assets?: unknown };
+    const data = (await response.json()) as { tag_name?: unknown; html_url?: unknown; assets?: unknown; body?: unknown };
     const latest = typeof data.tag_name === "string" ? data.tag_name.replace(/^v/i, "") : null;
     const htmlUrl = typeof data.html_url === "string" && data.html_url.startsWith(`https://github.com/${REPO}/`)
       ? data.html_url
       : RELEASES_PAGE;
+    const releaseNotes = typeof data.body === "string"
+      ? data.body
+          .replace(/[#*_`]/g, "")
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean)
+          .slice(0, 4)
+          .join(" · ")
+          .slice(0, 280) || null
+      : null;
     const asset = pickWindowsAsset(data.assets);
     if (!latest) {
       return {
@@ -95,6 +105,7 @@ export async function checkGitHubRelease(currentVersion: string, fetchImpl: type
       releaseUrl: htmlUrl,
       downloadUrl: asset?.url ?? null,
       assetName: asset?.name ?? null,
+      releaseNotes,
       message: updateAvailable
         ? `LanCast ${latest} is available (you have ${currentVersion}).`
         : `LanCast ${currentVersion} is up to date.`,

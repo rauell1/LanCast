@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { AudioCodecName, AudioCodecPreference, CaptureFps, CodecPreference, StreamSettings, VideoCodecName } from "../types";
+import type { AppPrefs, AudioCodecName, AudioCodecPreference, CaptureFps, CodecPreference, StreamSettings, VideoCodecName } from "../types";
 
 interface Props {
   settings: StreamSettings;
@@ -8,6 +8,9 @@ interface Props {
   receiverAudioCodecs: AudioCodecName[];
   casting: boolean;
   onBattery?: boolean;
+  pairedTvName?: string | null;
+  appPrefs?: AppPrefs;
+  onAppPrefsChange?: (patch: Partial<AppPrefs>) => void;
 }
 
 const presets: Array<{ id: string; label: string; detail: string; patch: Partial<StreamSettings> }> = [
@@ -41,7 +44,17 @@ const baseResolutions: Array<{ value: StreamSettings["resolution"]; label: strin
 
 const frameRates: readonly CaptureFps[] = [30, 60, 120];
 
-export function StreamSettingsPanel({ settings, onChange, receiverCodecs, receiverAudioCodecs, casting, onBattery = false }: Props) {
+export function StreamSettingsPanel({
+  settings,
+  onChange,
+  receiverCodecs,
+  receiverAudioCodecs,
+  casting,
+  onBattery = false,
+  pairedTvName = null,
+  appPrefs,
+  onAppPrefsChange,
+}: Props) {
   const [showAdvanced, setShowAdvanced] = useState(false);
   const set = (change: Partial<StreamSettings>) => onChange({ ...settings, ...change });
   const codecNames = receiverCodecs.map((codec) => codec === "av1" ? "AV1" : codec === "h265" ? "H.265" : "H.264").join(", ");
@@ -60,7 +73,7 @@ export function StreamSettingsPanel({ settings, onChange, receiverCodecs, receiv
 
   return (
     <section className="panel settings-panel">
-      <div className="panel-heading"><div><span className="eyebrow">03 · QUALITY</span><h2>Stream quality</h2></div><span className="settings-glyph">⌘</span></div>
+      <div className="panel-heading"><div><span className="eyebrow">03 · QUALITY</span><h2>Stream quality</h2>{pairedTvName && <span className="muted" style={{ fontSize: 12 }}>Profile saved for {pairedTvName}</span>}</div><span className="settings-glyph">⌘</span></div>
       <div className="setting-block" style={{ marginTop: 0 }}>
         <div className="subheading"><span>Quick presets</span><span className="muted">{casting ? "Applies live" : "Pick one and go"}</span></div>
         <div className="choice-grid" style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }}>
@@ -150,6 +163,22 @@ export function StreamSettingsPanel({ settings, onChange, receiverCodecs, receiv
             <div className="latency-icon">↯</div><div className="audio-copy"><strong>Low-latency mode</strong><span>Prioritize responsiveness over buffering</span></div>
             <span className="switch"><input type="checkbox" checked={settings.lowLatency} onChange={(event) => set({ lowLatency: event.target.checked })} /><span className="switch-track" /></span>
           </label>
+          <label className="audio-toggle-row compact-toggle">
+            <div className="latency-icon">♫</div><div className="audio-copy"><strong>TV remote mute control</strong><span>Let the TV remote Mute button toggle PC cast audio</span></div>
+            <span className="switch"><input type="checkbox" checked={settings.allowRemoteMute ?? true} onChange={(event) => set({ allowRemoteMute: event.target.checked })} /><span className="switch-track" /></span>
+          </label>
+          {appPrefs && onAppPrefsChange && (
+            <>
+              <label className="audio-toggle-row compact-toggle">
+                <div className="latency-icon">↗</div><div className="audio-copy"><strong>Launch with Windows</strong><span>Start LanCast automatically when you sign in</span></div>
+                <span className="switch"><input type="checkbox" checked={appPrefs.launchOnStartup} onChange={(event) => onAppPrefsChange({ launchOnStartup: event.target.checked })} /><span className="switch-track" /></span>
+              </label>
+              <label className="audio-toggle-row compact-toggle">
+                <div className="latency-icon">▾</div><div className="audio-copy"><strong>Minimize to tray on close</strong><span>Keep LanCast running quietly in the system tray</span></div>
+                <span className="switch"><input type="checkbox" checked={appPrefs.minimizeToTray} onChange={(event) => onAppPrefsChange({ minimizeToTray: event.target.checked })} /><span className="switch-track" /></span>
+              </label>
+            </>
+          )}
         </>
       )}
     </section>

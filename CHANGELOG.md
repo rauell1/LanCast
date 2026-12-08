@@ -2,6 +2,14 @@
 
 All notable changes to LanCast are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.5.0] (unreleased)
+
+### Improved
+- **Automatic hardware A/V sync & decoder recovery:** Smoothed `AudioTrack` hardware latency into `AudioStreamPlayer.masterClockOffsetNs()` so HDMI/soundbar lip-sync adjusts automatically, and added recoverable `MediaCodec.CodecException` flush + instant keyframe request in `HardwareVideoDecoder`.
+- **OLED burn-in protection:** The Android TV Privacy Shield gently dims and drifts after 90 seconds of pause to protect OLED displays.
+- **Launch with Windows, minimize to tray, & per-TV profiles:** Added **Launch with Windows**, **Minimize to tray on close**, **TV remote mute control** (`CONTROL: "mute-toggle"`), and automatic per-TV saved quality profiles keyed by `receiverId`.
+- **In-app release notes & cross-platform releases:** Both Windows and Android TV update prompts now preview GitHub Release notes before installing, and GitHub Releases now build macOS (`.dmg`/`.zip`) and Linux (`.AppImage`/`.deb`) desktop packages alongside Windows and Android TV.
+
 ## [1.4.0]
 
 ### Improved

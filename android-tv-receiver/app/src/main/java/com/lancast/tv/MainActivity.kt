@@ -48,6 +48,7 @@ private data class ReceiverUiState(
     val status: String = "Starting LanCast receiver…",
     val updateStatus: String = "",
     val availableUpdateVersion: String? = null,
+    val availableUpdateNotes: String = "",
     val width: Int = 0,
     val height: Int = 0,
     val fps: Double = 0.0,
@@ -230,11 +231,12 @@ class MainActivity : ComponentActivity() {
         broadcaster.start()
         // Silently check GitHub Releases on startup so TV updates are surfaced automatically over Wi-Fi.
         lifecycleScope.launch {
-            val newer = TvGitHubUpdater().checkAvailableVersion()
-            if (newer != null) {
+            val update = TvGitHubUpdater().checkAvailableUpdate()
+            if (update != null) {
                 uiState = uiState.copy(
-                    availableUpdateVersion = newer,
-                    updateStatus = "Update v$newer is ready over Wi-Fi. Select Install update below."
+                    availableUpdateVersion = update.version,
+                    availableUpdateNotes = update.releaseNotes,
+                    updateStatus = "Update v${update.version} is ready over Wi-Fi. Select Install update below."
                 )
             }
         }
@@ -287,6 +289,7 @@ class MainActivity : ComponentActivity() {
                         status = uiState.status,
                         updateStatus = uiState.updateStatus,
                         availableUpdateVersion = uiState.availableUpdateVersion,
+                        availableUpdateNotes = uiState.availableUpdateNotes,
                         trustedSenders = uiState.trustedSenders,
                         onRenameDevice = { newName ->
                             val saved = PreferencesTrustedSenderStore.setReceiverName(this@MainActivity, newName)
@@ -417,6 +420,9 @@ class MainActivity : ComponentActivity() {
             RemoteCommand.QUALITY_DOWN -> {
                 receiver.sendControl("quality-down")
                 uiState = uiState.copy(status = "Asked the PC for lower quality")
+            }
+            RemoteCommand.MUTE_TOGGLE -> {
+                receiver.sendControl("mute-toggle")
             }
         }
     }

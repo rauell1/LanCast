@@ -1,5 +1,6 @@
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, MessageChannelMain, nativeImage, powerMonitor, safeStorage, session as electronSession, shell, Tray } from "electron";
 import { spawn } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import { CastSession } from "./castSession";
 import { ReceiverDiscovery } from "./discovery";
@@ -7,16 +8,45 @@ import { CaptureSourceController } from "./encoder";
 import { forwardReceiverPort, installReceiverApk, launchReceiver, listAdbDevices, removeReceiverForward } from "./adbBridge";
 import { TrustStore } from "./trustStore";
 import { checkGitHubRelease, downloadReleaseAsset } from "./updater";
-import type { CastStatus, TrayCommand } from "../src/types";
+import type { AppPrefs, CastStatus, TrayCommand } from "../src/types";
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
+let isQuitting = false;
+let appPrefs: AppPrefs = { launchOnStartup: false, minimizeToTray: false };
 const discovery = new ReceiverDiscovery();
 const captureController = new CaptureSourceController();
 let session: CastSession;
 let trustStore: TrustStore;
 const forwardedSerials = new Set<string>();
 let trayState = { casting: false, paused: false, receiverName: null as string | null, paired: false };
+
+function appPrefsPath(): string {
+  return path.join(app.getPath("userData"), "app-prefs.json");
+}
+
+function loadAppPrefs(): AppPrefs {
+  try {
+    const raw = fs.readFileSync(appPrefsPath(), "utf8");
+    const parsed = JSON.parse(raw) as Partial<AppPrefs>;
+    return {
+      launchOnStartup: typeof parsed.launchOnStartup === "boolean" ? parsed.launchOnStartup : false,
+      minimizeToTray: typeof parsed.minimizeToTray === "boolean" ? parsed.minimizeToTray : false,
+    };
+  } catch {
+    return { launchOnStartup: false, minimizeToTray: false };
+  }
+}
+
+function saveAppPrefs(next: AppPrefs): void {
+  appPrefs = next;
+  try {
+    fs.writeFileSync(appPrefsPath(), JSON.stringify(next, null, 2), "utf8");
+  } catch { /* Ignore disk write issues */ }
+  try {
+    if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: next.launchOnStartup });
+  } catch { /* Unsupported on some Linux desktops */ }
+}
 
 function sendTrayCommand(command: TrayCommand): void {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("tray:command", command);
@@ -104,8 +134,13 @@ function createWindow(): void {
     // Only hide to tray when actively casting; otherwise minimize normally to the taskbar.
     if (trayState.casting && tray) mainWindow?.hide();
   });
-  mainWindow.on("close", () => {
-    // Closing the window always stops casting and exits cleanly so sessions never get stuck in the background.
+  mainWindow.on("close", (event) => {
+    if (appPrefs.minimizeToTray && tray && !isQuitting) {
+      event.preventDefault();
+      mainWindow?.hide();
+      return;
+    }
+    // Closing the window stops casting and exits cleanly so sessions never get stuck in the background.
     if (trayState.casting) sendTrayCommand("stop-casting");
     void session?.disconnect();
   });
@@ -232,10 +267,22 @@ function registerIpc(): void {
     }
   });
   ipcMain.handle("system:getPowerState", () => powerMonitor.isOnBatteryPower());
+  ipcMain.handle("system:getAppPrefs", () => appPrefs);
+  ipcMain.handle("system:setAppPrefs", (_event, patch: unknown) => {
+    if (!patch || typeof patch !== "object") return appPrefs;
+    const obj = patch as Partial<AppPrefs>;
+    const next: AppPrefs = {
+      launchOnStartup: typeof obj.launchOnStartup === "boolean" ? obj.launchOnStartup : appPrefs.launchOnStartup,
+      minimizeToTray: typeof obj.minimizeToTray === "boolean" ? obj.minimizeToTray : appPrefs.minimizeToTray,
+    };
+    saveAppPrefs(next);
+    return next;
+  });
 }
 
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
+  appPrefs = loadAppPrefs();
   trustStore = new TrustStore(path.join(app.getPath("userData"), "trusted-receivers.json"), {
     isAvailable: () => safeStorage.isEncryptionAvailable(),
     encrypt: (plain) => safeStorage.encryptString(plain),
@@ -278,6 +325,7 @@ app.whenReady().then(() => {
 });
 
 app.on("before-quit", () => {
+  isQuitting = true;
   globalShortcut.unregisterAll();
   discovery.stop();
   void session?.disconnect();

@@ -218,7 +218,20 @@ class HardwareVideoDecoder(
                     }
 
                     override fun onError(codec: MediaCodec, e: MediaCodec.CodecException) {
-                        if (running.get()) onError(e.message ?: "Video decoder error")
+                        if (!running.get()) return
+                        waitingForKeyFrame = true
+                        queue.clear()
+                        availableInputIndices.clear()
+                        if (e.isRecoverable) {
+                            try {
+                                codec.flush()
+                                codec.start()
+                                requestKeyFrame()
+                                return
+                            } catch (_: Exception) { }
+                        }
+                        requestKeyFrame()
+                        onError(e.message ?: "Video decoder error")
                     }
 
                     override fun onOutputFormatChanged(codec: MediaCodec, format: MediaFormat) = Unit

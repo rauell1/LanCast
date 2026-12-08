@@ -46,9 +46,10 @@ class AudioStreamPlayer {
 
     /**
      * Offset in nanoseconds for VideoFramePacer so video follows the audio master clock.
+     * Combines smoothed AudioTrack hardware output latency with the user's manual sync offset.
      * Positive manual syncOffsetUs delays audio relative to video (so video renders earlier).
      */
-    fun masterClockOffsetNs(): Long = -syncOffsetUs * 1_000L
+    fun masterClockOffsetNs(): Long = hardwareLatencyNs - syncOffsetUs * 1_000L
 
     @Synchronized
     fun start(codec: String = CODEC_PCM, lowLatency: Boolean = false) {
@@ -166,8 +167,9 @@ class AudioStreamPlayer {
         try {
             if (audioTrack.getTimestamp(ts) && ts.nanoTime > 0L) {
                 val nowNs = System.nanoTime()
-                val age = (nowNs - ts.nanoTime).coerceIn(0L, 200_000_000L)
-                hardwareLatencyNs = age
+                val age = (nowNs - ts.nanoTime).coerceIn(0L, 150_000_000L)
+                // Exponential moving average to absorb per-call timestamp jitter without lag.
+                hardwareLatencyNs = (hardwareLatencyNs * 7L + age) / 8L
             }
         } catch (_: Exception) { }
     }

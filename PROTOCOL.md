@@ -46,7 +46,7 @@ An individual payload is capped at 8 MiB. After decryption the receiver applies 
 | 8 | `PONG` | both | sealed | Empty; timestamp and flags echoed unchanged |
 | 9 | `DISCONNECT` | both | sealed | Empty; the session is ending on purpose, so do not reconnect |
 | 10 | `ERROR` | TV to PC | sealed | UTF-8 error text |
-| 15 | `CONTROL` | both | sealed | JSON `{action}`: `pause`, `resume`, `quality-up`, `quality-down` or `keyframe` (PC to TV `pause`/`resume` toggles the TV Privacy Shield) |
+| 15 | `CONTROL` | both | sealed | JSON `{action}`: `pause`, `resume`, `quality-up`, `quality-down`, `keyframe` or `mute-toggle` (PC to TV `pause`/`resume` toggles the TV Privacy Shield) |
 | 16 | `STATS` | TV to PC | sealed | JSON `{p95JitterMs, decodeMs, videoQueueDepth, audioBufferMs, audioUnderruns, droppedFrames}` sent every 500 ms for closed-loop adaptive quality |
 | 17 | `VIDEO_FRAGMENT` | PC to TV | sealed | 4-byte big-endian header `[uint16 index, uint16 count]` followed by a slice of a large video frame so audio and control packets interleave between slices |
 

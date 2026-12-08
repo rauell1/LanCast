@@ -7,9 +7,11 @@ import { TelemetryChart, type TelemetryPoint } from "./components/TelemetryChart
 import { AdaptiveBitrateController, computeSteppedQuality } from "./adaptiveBitrate";
 import { audioCodecLabel, codecLabel } from "./codecs";
 import { startCapture, type CaptureSession } from "./encoder";
+import { applyTvProfile, saveTvProfile } from "./tvProfiles";
 import {
   TEST_PATTERN_SOURCE_ID,
   type AdbDevice,
+  type AppPrefs,
   CaptureResolution,
   CaptureSource,
   CastStatus,
@@ -37,6 +39,7 @@ const initialSettings: StreamSettings = {
   audioCodec: "auto",
   allow4k: false,
   autoStart: true,
+  allowRemoteMute: true,
 };
 
 const initialStatus: CastStatus = {
@@ -91,6 +94,7 @@ function loadSavedSettings(): StreamSettings {
       audioCodec,
       allow4k,
       autoStart: typeof parsed.autoStart === "boolean" ? parsed.autoStart : initialSettings.autoStart,
+      allowRemoteMute: typeof parsed.allowRemoteMute === "boolean" ? parsed.allowRemoteMute : true,
     };
   } catch {
     return initialSettings;
@@ -141,6 +145,7 @@ export default function App() {
   const [telemetry, setTelemetry] = useState<TelemetryPoint[]>([]);
   const [paused, setPaused] = useState(false);
   const [onBattery, setOnBattery] = useState(false);
+  const [appPrefs, setAppPrefs] = useState<AppPrefs>({ launchOnStartup: false, minimizeToTray: false });
   const [testingNetwork, setTestingNetwork] = useState(false);
   const [networkAdvice, setNetworkAdvice] = useState<{ label: string; summary: string; patch: Partial<StreamSettings> } | null>(null);
 
@@ -159,6 +164,9 @@ export default function App() {
 
   useEffect(() => {
     try { window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings)); } catch { /* Ignore */ }
+    if (statusRef.current.paired && statusRef.current.receiverId) {
+      saveTvProfile(statusRef.current.receiverId, settings);
+    }
   }, [settings]);
 
   useEffect(() => {
@@ -309,13 +317,21 @@ export default function App() {
     if (action === "resume") { capture.resume(); setPaused(false); return; }
     if (action === "keyframe") { capture.requestKeyFrame(); return; }
     const current = settingsRef.current;
+    if (action === "mute-toggle") {
+      if (current.allowRemoteMute === false) return;
+      const next = { ...current, systemAudio: !current.systemAudio };
+      setSettings(next);
+      setNotice(next.systemAudio ? "TV remote unmuted PC cast audio." : "TV remote muted PC cast audio.");
+      void hotSwapCapture(selectedSourceRef.current, next);
+      return;
+    }
     const delta = action === "quality-up" ? REMOTE_BITRATE_STEP_MBPS : -REMOTE_BITRATE_STEP_MBPS;
     const bitrateMbps = Math.min(100, Math.max(2, current.bitrateMbps + delta));
     if (bitrateMbps === current.bitrateMbps) return;
     setSettings({ ...current, bitrateMbps });
     applyMaxBitrate(bitrateMbps);
     setNotice(`TV remote set the maximum bitrate to ${bitrateMbps} Mbps.`);
-  }, [applyMaxBitrate]);
+  }, [applyMaxBitrate, hotSwapCapture]);
 
   useEffect(() => {
     const stopStatus = window.lancast.cast.onStatus((next) => {
@@ -324,6 +340,10 @@ export default function App() {
       setStatus(next);
       if (next.paired && next.epoch !== previous.epoch) {
         void refreshTrusted();
+        if (next.receiverId && next.receiverId !== previous.receiverId) {
+          const { settings: tvSettings, matched } = applyTvProfile(next.receiverId, settingsRef.current);
+          if (matched) setSettings(tvSettings);
+        }
         // A reconnect gives the TV a fresh decoder: send CONFIG again and start from a keyframe.
         if (captureRef.current && previous.epoch !== 0) void captureRef.current.resync();
       }
@@ -369,6 +389,7 @@ export default function App() {
       setOnBattery(battery);
     });
     void window.lancast.system.getPowerState().then((battery) => setOnBattery(battery)).catch(() => undefined);
+    void window.lancast.system.getAppPrefs().then((prefs) => setAppPrefs(prefs)).catch(() => undefined);
     void refreshSources();
     void refreshAdb();
     void refreshTrusted();
@@ -735,6 +756,9 @@ export default function App() {
         <div className="update-banner" role="status">
           <div style={{ flex: 1, minWidth: 0 }}>
             <div><strong>Update available:</strong> {updateProgress ? updateProgress.status : updateResult.message}</div>
+            {!updateProgress && updateResult.releaseNotes && (
+              <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>{updateResult.releaseNotes}</div>
+            )}
             {updateProgress && (
               <div className="audio-meter" style={{ marginTop: 6, height: 6 }}>
                 <div className="audio-meter-fill" style={{ width: `${updateProgress.percent ?? 100}%` }} />
@@ -817,6 +841,11 @@ export default function App() {
             receiverAudioCodecs={status.audioCodecs}
             casting={casting}
             onBattery={onBattery}
+            pairedTvName={status.paired ? pairedDeviceName : null}
+            appPrefs={appPrefs}
+            onAppPrefsChange={(patch) => {
+              void window.lancast.system.setAppPrefs(patch).then((next) => setAppPrefs(next)).catch(() => undefined);
+            }}
           />
           <div className="live-status panel">
             <div className="live-status-head"><span className="live-label"><span className={casting ? "live-pulse" : "live-idle"} />{casting ? (paused ? "PAUSED" : "LIVE STREAM") : "SESSION STATUS"}</span><span className="muted">LAN</span></div>

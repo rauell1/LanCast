@@ -35,7 +35,7 @@ export const MESSAGE = {
 } as const;
 
 /** Remote-control actions the TV may ask the sender to perform. */
-export const CONTROL_ACTIONS = ["pause", "resume", "quality-up", "quality-down", "keyframe"] as const;
+export const CONTROL_ACTIONS = ["pause", "resume", "quality-up", "quality-down", "keyframe", "mute-toggle"] as const;
 export type ControlAction = (typeof CONTROL_ACTIONS)[number];
 
 export interface Packet {

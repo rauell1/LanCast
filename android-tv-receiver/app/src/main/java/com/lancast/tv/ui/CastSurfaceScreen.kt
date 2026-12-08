@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -44,7 +45,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
 
 /** What the TV remote can ask the casting PC to do. */
-enum class RemoteCommand { TOGGLE_PAUSE, PAUSE, RESUME, QUALITY_UP, QUALITY_DOWN }
+enum class RemoteCommand { TOGGLE_PAUSE, PAUSE, RESUME, QUALITY_UP, QUALITY_DOWN, MUTE_TOGGLE }
 
 enum class DisplayScaleMode(val label: String) {
     FIT("Fit"),
@@ -93,8 +94,16 @@ fun CastSurfaceScreen(
     val showOverlay = remember { mutableStateOf(true) }
     val scaleMode = remember { mutableStateOf(DisplayScaleMode.FIT) }
     val interactionTick = remember { mutableLongStateOf(0L) }
+    val pausedSeconds = remember { mutableLongStateOf(0L) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { try { focus.requestFocus() } catch (_: IllegalStateException) { } }
+    LaunchedEffect(paused) {
+        pausedSeconds.longValue = 0L
+        while (paused) {
+            delay(1_000L)
+            pausedSeconds.longValue += 1L
+        }
+    }
     LaunchedEffect(showOverlay.value, interactionTick.longValue, paused) {
         if (showOverlay.value && !paused) {
             delay(OVERLAY_AUTO_HIDE_MS)
@@ -155,6 +164,7 @@ fun CastSurfaceScreen(
                             showOverlay.value = true
                             bumpOverlay()
                             onMute()
+                            onRemote(RemoteCommand.MUTE_TOGGLE)
                         }
                     }
                     else -> null
@@ -201,14 +211,24 @@ fun CastSurfaceScreen(
             }
         )
         if (paused) {
+            // OLED burn-in protection: dim and gently shift the Privacy Shield after 90 seconds of pause.
+            val burnInMode = pausedSeconds.longValue >= 90L
+            val driftStep = ((pausedSeconds.longValue / 20L) % 4L).toInt()
+            val offsetX = if (!burnInMode) 0.dp else when (driftStep) { 0 -> (-42).dp; 1 -> 42.dp; 2 -> 28.dp; else -> (-28).dp }
+            val offsetY = if (!burnInMode) 0.dp else when (driftStep) { 0 -> (-24).dp; 1 -> (-18).dp; 2 -> 24.dp; else -> 18.dp }
+            val alpha = if (burnInMode) 0.45f else 1f
             Box(
-                modifier = Modifier.fillMaxSize().background(Color(0xF507080D)),
+                modifier = Modifier.fillMaxSize().background(Color(0xF805060A)),
                 contentAlignment = Alignment.Center
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("PRIVACY SHIELD ACTIVE", color = Color(0xFF9CA5FF), fontSize = 15.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
-                    Text("Stream paused", color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Screen hidden · press Play on the remote or Ctrl+Shift+P on your PC to resume", color = Color(0xFFB6B7C2), fontSize = 16.sp)
+                Column(
+                    modifier = Modifier.offset(x = offsetX, y = offsetY),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("PRIVACY SHIELD ACTIVE", color = Color(0xFF9CA5FF).copy(alpha = alpha), fontSize = 15.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
+                    Text("Stream paused", color = Color.White.copy(alpha = alpha), fontSize = 34.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Screen hidden · press Play on the remote or Ctrl+Shift+P on your PC to resume", color = Color(0xFFB6B7C2).copy(alpha = alpha), fontSize = 16.sp)
                 }
             }
         }
