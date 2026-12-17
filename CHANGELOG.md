@@ -2,6 +2,11 @@
 
 All notable changes to LanCast are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.0.4]
+
+### Fixed
+- **Still a black TV screen on Auto transport with some TVs:** The PC's switch from UDP to TCP never fired with a TV running LanCast TV 2.0.1, which reports neither decoded nor assembled UDP frames. Even with newer TVs, one keyframe getting through every few seconds reset the timer and kept a mostly black stream on UDP. The PC now compares, every three seconds, the video frames it sent over UDP with the frames the TV actually used (decoded frames where the TV reports them, otherwise frames that arrived minus frames discarded while waiting for a keyframe). Below a quarter, media moves to TCP. This works with every LanCast TV version, so updating only the PC app is enough (`castSession.ts`).
+
 ## [2.0.3]
 
 ### Fixed

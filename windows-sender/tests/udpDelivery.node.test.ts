@@ -40,6 +40,8 @@ test("a large keyframe is paced out in order instead of one burst", async () => 
   assert.deepEqual(seqs, expected);
 });
 
+type TvStats = { decoded?: number; udp?: number; dropped?: number };
+
 function watchdogSession() {
   const statuses: CastStatus[] = [];
   const controls: string[] = [];
@@ -49,54 +51,72 @@ function watchdogSession() {
     udpTransport: { stop(): void } | null;
     udpVerified: boolean;
     udpFramesSent: number;
-    udpStallStartMs: number;
-    checkUdpWatchdog(decoded: number | undefined, udp: number | undefined): void;
+    checkUdpWatchdog(tv: TvStats, nowMs?: number): void;
   };
   internals.udpTransport = { stop: () => undefined };
   internals.udpVerified = true;
-  return { internals, statuses, controls };
+  /** Simulates STATS every 500 ms; `sentPerSample` frames go out over UDP between samples. */
+  let clockMs = 1_000_000;
+  const run = (seconds: number, sentPerSample: number, tvAt: (sample: number) => TvStats) => {
+    for (let sample = 0; sample < seconds * 2; sample++) {
+      internals.checkUdpWatchdog(tvAt(sample), clockMs);
+      internals.udpFramesSent += sentPerSample;
+      clockMs += 500;
+    }
+  };
+  return { internals, statuses, controls, run };
 }
 
 test("UDP falls back to TCP when the TV receives frames but decodes none", () => {
-  const { internals, statuses, controls } = watchdogSession();
-  internals.udpFramesSent = 30;
-  // The TV keeps assembling small UDP frames but never decodes one (every keyframe was lost).
-  internals.checkUdpWatchdog(0, 10);
-  internals.checkUdpWatchdog(0, 20);
-  assert.equal(internals.udpTransport !== null, true);
-  internals.udpStallStartMs = Date.now() - 3_500;
-  internals.udpFramesSent = 80;
-  internals.checkUdpWatchdog(0, 40);
+  const { internals, statuses, controls, run } = watchdogSession();
+  // 60 fps: small frames keep arriving, but every keyframe is lost so nothing is decoded.
+  run(4, 30, (n) => ({ decoded: 0, udp: n * 30, dropped: n * 30 }));
   assert.equal(internals.udpTransport, null);
   assert.equal(statuses.at(-1)?.activeTransport, "tcp");
   assert.deepEqual(controls, ["keyframe"]);
 });
 
+test("an occasional keyframe getting through does not keep a mostly black stream on UDP", () => {
+  const { internals, controls, run } = watchdogSession();
+  // One frame decoded per second out of 60 sent.
+  run(4, 30, (n) => ({ decoded: Math.floor(n / 2), udp: n * 30, dropped: n * 29 }));
+  assert.equal(internals.udpTransport, null);
+  assert.deepEqual(controls, ["keyframe"]);
+});
+
 test("UDP stays on while the TV keeps decoding, and a paused stream never trips the watchdog", () => {
-  const { internals, controls } = watchdogSession();
-  internals.udpFramesSent = 30;
-  internals.checkUdpWatchdog(5, 5);
-  internals.checkUdpWatchdog(5, 5);
-  // Paused: nothing new decoded, but nothing new sent either.
-  internals.udpStallStartMs = Date.now() - 10_000;
-  internals.checkUdpWatchdog(5, 5);
-  assert.notEqual(internals.udpTransport, null);
-  // Streaming again and decoding: progress resets the stall clock.
-  internals.udpFramesSent = 200;
-  internals.checkUdpWatchdog(60, 60);
-  assert.equal(internals.udpStallStartMs, 0);
+  const { internals, controls, run } = watchdogSession();
+  run(6, 30, (n) => ({ decoded: n * 28, udp: n * 30, dropped: 0 }));
+  // Paused: the last frames sent are decoded, then nothing is sent or decoded.
+  run(10, 0, () => ({ decoded: 12 * 28, udp: 360, dropped: 0 }));
   assert.notEqual(internals.udpTransport, null);
   assert.deepEqual(controls, []);
 });
 
-test("older TVs that report only assembled UDP frames still get the watchdog", () => {
-  const { internals, controls } = watchdogSession();
-  internals.udpFramesSent = 30;
-  internals.checkUdpWatchdog(undefined, 12);
-  internals.checkUdpWatchdog(undefined, 12);
-  internals.udpStallStartMs = Date.now() - 3_500;
-  internals.udpFramesSent = 90;
-  internals.checkUdpWatchdog(undefined, 12);
+test("a TV decoder restart (counters going back to zero) is not mistaken for a stall", () => {
+  const { internals, controls, run } = watchdogSession();
+  run(6, 30, (n) => ({ decoded: n < 5 ? 1_000 + n * 30 : (n - 5) * 30, udp: n * 30, dropped: 0 }));
+  assert.notEqual(internals.udpTransport, null);
+  assert.deepEqual(controls, []);
+});
+
+test("a 2.0.1 TV that reports only dropped frames still gets the fallback", () => {
+  const { internals, controls, run } = watchdogSession();
+  run(4, 30, (n) => ({ dropped: n * 30 }));
   assert.equal(internals.udpTransport, null);
   assert.deepEqual(controls, ["keyframe"]);
+});
+
+test("a TV that reports assembled UDP frames but not decoding still gets the fallback", () => {
+  const { internals, controls, run } = watchdogSession();
+  run(4, 30, (n) => ({ udp: n * 30, dropped: n * 30 }));
+  assert.equal(internals.udpTransport, null);
+  assert.deepEqual(controls, ["keyframe"]);
+});
+
+test("a 2.0.1 TV that is showing the stream stays on UDP", () => {
+  const { internals, controls, run } = watchdogSession();
+  run(8, 30, () => ({ dropped: 3 }));
+  assert.notEqual(internals.udpTransport, null);
+  assert.deepEqual(controls, []);
 });
