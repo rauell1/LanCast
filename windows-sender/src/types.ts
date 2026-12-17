@@ -144,6 +144,8 @@ export interface ReceiverStats {
   audioBufferMs: number;
   audioUnderruns: number;
   droppedFrames: number;
+  decodedFrames?: number;
+  udpFrames?: number;
 }
 
 export interface CastStatus {

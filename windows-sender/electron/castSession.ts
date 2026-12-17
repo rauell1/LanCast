@@ -87,6 +87,11 @@ export class CastSession {
   private sendCipher: PacketCipher | null = null;
   private receiveCipher: PacketCipher | null = null;
   private udpTransport: UdpMediaTransport | null = null;
+  private udpVerified = false;
+  private udpProbeTimer: NodeJS.Timeout | null = null;
+  private udpFramesSent = 0;
+  private lastTvUdpFrames = 0;
+  private udpStallStartMs = 0;
   private senderToReceiverKey: Uint8Array | null = null;
   private senderToReceiverNonce: Uint8Array | null = null;
   private pingTimer: NodeJS.Timeout | null = null;
@@ -175,11 +180,13 @@ export class CastSession {
         }
       } catch { /* Ignore */ }
     }
-    // Route VIDEO and AUDIO packets over encrypted UDP + XOR-FEC when negotiated (Protocol v3).
-    if (this.udpTransport && (type === MESSAGE.VIDEO || type === MESSAGE.AUDIO)) {
+    // Route VIDEO and AUDIO packets over encrypted UDP + XOR-FEC ONLY after the TV confirms
+    // UDP port reachability via encrypted probe, preventing silent black screens behind firewalls.
+    if (this.udpTransport && this.udpVerified && (type === MESSAGE.VIDEO || type === MESSAGE.AUDIO)) {
       const isAudio = type === MESSAGE.AUDIO;
       const isKey = !isAudio && (flags & FLAG_KEY_FRAME) !== 0;
       const sentShards = this.udpTransport.sendFrame(payload, timestampUs, isAudio, isKey);
+      if (!isAudio && sentShards > 0) this.udpFramesSent += 1;
       return sentShards > 0;
     }
     const buffered = socket.writableLength;
@@ -370,6 +377,14 @@ export class CastSession {
   }
 
   private stopUdpTransport(): void {
+    if (this.udpProbeTimer) {
+      clearInterval(this.udpProbeTimer);
+      this.udpProbeTimer = null;
+    }
+    this.udpVerified = false;
+    this.udpFramesSent = 0;
+    this.lastTvUdpFrames = 0;
+    this.udpStallStartMs = 0;
     if (!this.udpTransport) return;
     this.udpTransport.stop();
     this.udpTransport = null;
@@ -483,7 +498,7 @@ export class CastSession {
     attempt.state = "paired";
     this.reconnectIndex = 0;
     this.epoch += 1;
-    const activeTransport: "udp-fec" | "tcp" = this.udpTransport ? "udp-fec" : "tcp";
+    const activeTransport: "udp-fec" | "tcp" = this.udpTransport && this.udpVerified ? "udp-fec" : "tcp";
     this.update({
       connected: true,
       paired: true,
@@ -539,6 +554,22 @@ export class CastSession {
       case MESSAGE.STATS: {
         if (packet.flags !== 0) return;
         const stats = parseJson(payload);
+        const decodedFrames = typeof stats.decodedFrames === "number" ? stats.decodedFrames : undefined;
+        const tvUdpFrames = typeof stats.udpFrames === "number" ? stats.udpFrames : undefined;
+        // Watchdog: if verified UDP stops delivering frames to the TV for >=2.5s while sending video,
+        // seamlessly fall back to encrypted TCP so the screen can never stay dark.
+        if (this.udpTransport && this.udpVerified && typeof tvUdpFrames === "number" && this.udpFramesSent >= 20) {
+          if (tvUdpFrames > this.lastTvUdpFrames) {
+            this.lastTvUdpFrames = tvUdpFrames;
+            this.udpStallStartMs = 0;
+          } else if (this.udpStallStartMs === 0) {
+            this.udpStallStartMs = Date.now();
+          } else if (Date.now() - this.udpStallStartMs >= 2_500) {
+            this.stopUdpTransport();
+            this.update({ ...this.status, activeTransport: "tcp" });
+            this.onControl("keyframe");
+          }
+        }
         this.update({
           ...this.status,
           socketBufferedBytes: attempt.socket.writableLength,
@@ -549,6 +580,8 @@ export class CastSession {
             audioBufferMs: Number(stats.audioBufferMs) || 0,
             audioUnderruns: Number(stats.audioUnderruns) || 0,
             droppedFrames: Number(stats.droppedFrames) || 0,
+            decodedFrames,
+            udpFrames: tvUdpFrames,
           },
         });
         return;
@@ -556,6 +589,22 @@ export class CastSession {
       case MESSAGE.UDP_NEGOTIATE: {
         if (attempt.options.transport === "tcp" || !this.receiverSupportsUdp) return;
         const neg = parseJson(payload);
+        // Step 2: TV confirmed it received our encrypted UDP probe on the media port.
+        if (neg.udpReady === true && this.udpTransport) {
+          if (this.udpProbeTimer) {
+            clearInterval(this.udpProbeTimer);
+            this.udpProbeTimer = null;
+          }
+          if (!this.udpVerified) {
+            this.udpVerified = true;
+            this.udpFramesSent = 0;
+            this.lastTvUdpFrames = 0;
+            this.udpStallStartMs = 0;
+            this.update({ ...this.status, activeTransport: "udp-fec" });
+            this.onControl("keyframe");
+          }
+          return;
+        }
         const udpPort = Number(neg.udpPort);
         const fecGroupSize = Number(neg.fecGroupSize) || 4;
         if (
@@ -575,7 +624,23 @@ export class CastSession {
           });
           udp.start();
           this.udpTransport = udp;
-          this.update({ ...this.status, activeTransport: "udp-fec" });
+          this.udpVerified = false;
+          // Probe UDP reachability while keeping active media on reliable TCP until TV echoes udpReady.
+          let probesRemaining = 5;
+          const sendProbeNow = () => {
+            if (this.udpTransport !== udp || this.udpVerified || probesRemaining <= 0) {
+              if (this.udpProbeTimer) {
+                clearInterval(this.udpProbeTimer);
+                this.udpProbeTimer = null;
+              }
+              return;
+            }
+            probesRemaining -= 1;
+            udp.sendProbe();
+          };
+          sendProbeNow();
+          this.udpProbeTimer = setInterval(sendProbeNow, 200);
+          this.update({ ...this.status, activeTransport: "tcp" });
         }
         return;
       }

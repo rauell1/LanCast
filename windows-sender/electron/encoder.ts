@@ -45,7 +45,10 @@ export class CaptureSourceController {
   async resolveDisplayRequest(callback: (response: any) => void): Promise<void> {
     try {
       const sources = await desktopCapturer.getSources({ types: ["screen", "window"], thumbnailSize: { width: 1, height: 1 } });
-      const selected = sources.find((source) => source.id === this.selectedSourceId);
+      const selected =
+        sources.find((source) => source.id === this.selectedSourceId) ??
+        sources.find((source) => source.id.startsWith("screen:")) ??
+        sources[0];
       if (!selected) {
         callback({});
         return;

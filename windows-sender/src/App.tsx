@@ -83,7 +83,7 @@ const initialStatus: CastStatus = {
   trusted: false,
   codecs: [],
   audioCodecs: [],
-  activeTransport: "udp-fec",
+  activeTransport: "tcp",
   fecRecovered: 0,
   connectedReceivers: [],
 };
@@ -693,8 +693,10 @@ export default function App() {
       setVirtualDisplay(nextState);
       const nextSources = await window.lancast.sources.list();
       setSources(nextSources);
-      if (enabled && nextSources.some((s) => s.id === VIRTUAL_DISPLAY_SOURCE_ID)) {
+      if (enabled && nextState.enabled && nextSources.some((s) => s.id === VIRTUAL_DISPLAY_SOURCE_ID)) {
         onSelectSource(VIRTUAL_DISPLAY_SOURCE_ID);
+        setNotice(nextState.statusMessage);
+      } else if (enabled && !nextState.enabled) {
         setNotice(nextState.statusMessage);
       } else if (!enabled && selectedSourceRef.current === VIRTUAL_DISPLAY_SOURCE_ID) {
         const fallback = nextSources.find((s) => s.kind === "screen")?.id ?? nextSources[0]?.id ?? "";

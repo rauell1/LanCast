@@ -63,8 +63,12 @@ export function codecString(
   return codecStrings(codec, height, fps, hdrMode)[0];
 }
 
-/** Codecs to try, best first, given the user's preference and what the TV can decode. */
-export function codecCandidates(preference: CodecPreference, receiverCodecs: readonly VideoCodecName[]): VideoCodecName[] {
+/** Codecs to try, best first, given the user's preference, TV capabilities, and HDR mode. */
+export function codecCandidates(
+  preference: CodecPreference,
+  receiverCodecs: readonly VideoCodecName[],
+  hdrMode: HdrMode = "sdr",
+): VideoCodecName[] {
   const supported = receiverCodecs.length ? receiverCodecs : (["h264"] as const);
   const hasAv1 = supported.includes("av1");
   const hasH265 = supported.includes("h265");
@@ -77,11 +81,18 @@ export function codecCandidates(preference: CodecPreference, receiverCodecs: rea
     order.push("h264");
     return order;
   }
-  // Auto mode: prefer hardware AV1 -> hardware H.265 -> H.264.
-  const autoOrder: VideoCodecName[] = [];
-  if (hasAv1) autoOrder.push("av1");
+  if (hdrMode === "hdr10") {
+    const hdrOrder: VideoCodecName[] = [];
+    if (hasAv1) hdrOrder.push("av1");
+    if (hasH265) hdrOrder.push("h265");
+    hdrOrder.push("h264");
+    return hdrOrder;
+  }
+  // SDR Auto mode: prefer H.264 Annex-B first for universal Windows 11 + Android TV MediaCodec reliability,
+  // falling back to H.265 / AV1 only if H.264 is unavailable.
+  const autoOrder: VideoCodecName[] = ["h264"];
   if (hasH265) autoOrder.push("h265");
-  autoOrder.push("h264");
+  if (hasAv1) autoOrder.push("av1");
   return autoOrder;
 }
 

@@ -18,12 +18,15 @@ describe("codec selection", () => {
     expect(codecString("av1", 2160, 60)).toBe("av01.0.13M.08");
   });
 
-  it("prefers AV1, then H.265, then H.264 based on TV capability", () => {
-    expect(codecCandidates("auto", ["h264", "h265", "av1"])).toEqual(["av1", "h265", "h264"]);
-    expect(codecCandidates("auto", ["h264", "h265"])).toEqual(["h265", "h264"]);
+  it("prefers universal H.264 first in SDR auto mode and AV1/H.265 in HDR10 or explicit modes", () => {
+    expect(codecCandidates("auto", ["h264", "h265", "av1"])).toEqual(["h264", "h265", "av1"]);
+    expect(codecCandidates("auto", ["h264", "h265", "av1"], "hdr10")).toEqual(["av1", "h265", "h264"]);
+    expect(codecCandidates("auto", ["h264", "h265"])).toEqual(["h264", "h265"]);
     expect(codecCandidates("auto", ["h264"])).toEqual(["h264"]);
     expect(codecCandidates("av1", ["h264", "h265"])).toEqual(["h265", "h264"]);
+    expect(codecCandidates("av1", ["h264", "h265", "av1"])).toEqual(["av1", "h265", "h264"]);
     expect(codecCandidates("h265", ["h264"])).toEqual(["h264"]);
+    expect(codecCandidates("h265", ["h264", "h265"])).toEqual(["h265", "h264"]);
     expect(codecCandidates("h264", ["h264", "h265", "av1"])).toEqual(["h264"]);
     expect(codecCandidates("auto", [])).toEqual(["h264"]);
     expect(codecLabel("av1")).toBe("AV1");

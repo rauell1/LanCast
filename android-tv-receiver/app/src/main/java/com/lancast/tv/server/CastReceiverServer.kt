@@ -20,6 +20,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 class CastReceiverServer(
     private val context: Context,
@@ -239,19 +241,10 @@ class CastReceiverServer(
             }
         }, 2, 3, TimeUnit.SECONDS)
 
-        // Periodically report TV decoder & audio health back to the sender for closed-loop adaptive quality.
-        pinger.scheduleAtFixedRate({
-            try {
-                val statsJson = receiverTelemetryProvider() ?: return@scheduleAtFixedRate
-                if (!socket.isClosed) {
-                    writeSecure(liveSession, CastProtocol.Type.STATS, 0, 0, statsJson.toString().toByteArray(Charsets.UTF_8))
-                }
-            } catch (_: Exception) { }
-        }, 1_000, 500, TimeUnit.MILLISECONDS)
-
-        var frames = 0
-        var bytes = 0L
-        var configured = false
+        val frames = AtomicInteger(0)
+        val bytes = AtomicLong(0L)
+        val udpFramesReceived = AtomicLong(0L)
+        val configured = AtomicBoolean(false)
         var activeAudioCodec = "pcm_s16le"
         var activeAudioChannels = 2
         var fragmentBuffer: java.io.ByteArrayOutputStream? = null
@@ -259,26 +252,53 @@ class CastReceiverServer(
         var expectedFragmentCount = 0
         var fragmentTimestampUs = 0L
         var fragmentFlags = 0
-        var startedAt = System.nanoTime()
+        val statsLastAtNs = AtomicLong(System.nanoTime())
 
-        // Start Protocol v3 encrypted UDP media receiver with XOR-FEC recovery + NACK reporting.
+        // Periodically report TV decoder & audio health back to the sender for closed-loop adaptive quality
+        // and UDP delivery watchdog verification.
+        pinger.scheduleAtFixedRate({
+            try {
+                val statsJson = receiverTelemetryProvider() ?: JSONObject()
+                statsJson.put("udpFrames", udpFramesReceived.get())
+                if (!socket.isClosed) {
+                    writeSecure(liveSession, CastProtocol.Type.STATS, 0, 0, statsJson.toString().toByteArray(Charsets.UTF_8))
+                }
+            } catch (_: Exception) { }
+        }, 500, 500, TimeUnit.MILLISECONDS)
+
+        // Update TV HUD FPS/bitrate once per second regardless of whether media arrives over TCP or UDP.
+        pinger.scheduleAtFixedRate({
+            try {
+                val now = System.nanoTime()
+                val prev = statsLastAtNs.getAndSet(now)
+                val seconds = ((now - prev).coerceAtLeast(1_000_000L)) / 1_000_000_000.0
+                val f = frames.getAndSet(0)
+                val b = bytes.getAndSet(0L)
+                onStats(f / seconds, (b * 8.0 / seconds) / 1_000_000.0)
+            } catch (_: Exception) { }
+        }, 1_000, 1_000, TimeUnit.MILLISECONDS)
+
+        // Start Protocol v3 encrypted UDP media receiver with XOR-FEC recovery + NACK reporting + probe handshake.
         var udpReceiver: UdpMediaReceiver? = null
         if (session.protocolVersion >= CastProtocol.VERSION && session.senderToReceiverKey.size == 32 && session.senderToReceiverNonce.size == 4) {
             try {
+                var boundPort = UDP_PORT
+                val probeConfirmed = AtomicBoolean(false)
                 val udp = UdpMediaReceiver(
                     key = session.senderToReceiverKey,
                     noncePrefix = session.senderToReceiverNonce,
                     onVideo = { data, ptsUs, isKey ->
-                        if (configured) {
+                        if (configured.get()) {
                             onVideo(data, ptsUs, isKey)
-                            frames += 1
-                            bytes += data.size
+                            frames.incrementAndGet()
+                            udpFramesReceived.incrementAndGet()
+                            bytes.addAndGet(data.size.toLong())
                         }
                     },
                     onAudio = { data, ptsUs ->
-                        if (configured) {
+                        if (configured.get()) {
                             onAudio(data, ptsUs)
-                            bytes += data.size
+                            bytes.addAndGet(data.size.toLong())
                         }
                     },
                     onNack = { missingSeqs ->
@@ -291,12 +311,26 @@ class CastReceiverServer(
                                 catch (_: IOException) { }
                             }
                         } catch (_: Exception) { }
+                    },
+                    onProbe = {
+                        if (probeConfirmed.compareAndSet(false, true)) {
+                            val readyPayload = JSONObject()
+                                .put("udpReady", true)
+                                .put("udpPort", boundPort)
+                                .put("fecGroupSize", 4)
+                                .toString()
+                                .toByteArray(Charsets.UTF_8)
+                            pinger.execute {
+                                try { if (!socket.isClosed) writeSecure(liveSession, CastProtocol.Type.UDP_NEGOTIATE, 0, 0, readyPayload) }
+                                catch (_: IOException) { }
+                            }
+                        }
                     }
                 )
-                val boundUdpPort = udp.start(UDP_PORT)
+                boundPort = udp.start(UDP_PORT)
                 udpReceiver = udp
                 val negPayload = JSONObject()
-                    .put("udpPort", boundUdpPort)
+                    .put("udpPort", boundPort)
                     .put("fecGroupSize", 4)
                     .toString()
                     .toByteArray(Charsets.UTF_8)
@@ -331,20 +365,20 @@ class CastReceiverServer(
                         }
                         activeAudioCodec = audioCodec
                         activeAudioChannels = audioChannels
-                        configured = true
                         onConfig(config)
+                        configured.set(true)
                     }
                     CastProtocol.Type.VIDEO -> {
                         val allowedVideoFlags = CastProtocol.FLAG_KEY_FRAME or CastProtocol.FLAG_HDR10
-                        if ((packet.flags and allowedVideoFlags.inv()) != 0 || !configured || packet.payload.isEmpty() || packet.payload.size > MAX_VIDEO_PACKET) throw IOException("Invalid or unconfigured video frame")
+                        if ((packet.flags and allowedVideoFlags.inv()) != 0 || !configured.get() || packet.payload.isEmpty() || packet.payload.size > MAX_VIDEO_PACKET) throw IOException("Invalid or unconfigured video frame")
                         fragmentBuffer = null
                         onVideo(packet.payload, packet.timestampUs, (packet.flags and CastProtocol.FLAG_KEY_FRAME) != 0)
-                        frames += 1
-                        bytes += packet.payload.size
+                        frames.incrementAndGet()
+                        bytes.addAndGet(packet.payload.size.toLong())
                     }
                     CastProtocol.Type.VIDEO_FRAGMENT -> {
                         val allowedVideoFlags = CastProtocol.FLAG_KEY_FRAME or CastProtocol.FLAG_HDR10
-                        if ((packet.flags and allowedVideoFlags.inv()) != 0 || !configured || packet.payload.size <= 4) throw IOException("Invalid video fragment")
+                        if ((packet.flags and allowedVideoFlags.inv()) != 0 || !configured.get() || packet.payload.size <= 4) throw IOException("Invalid video fragment")
                         val fragIdx = ((packet.payload[0].toInt() and 0xff) shl 8) or (packet.payload[1].toInt() and 0xff)
                         val fragCount = ((packet.payload[2].toInt() and 0xff) shl 8) or (packet.payload[3].toInt() and 0xff)
                         if (fragCount <= 0 || fragCount > 256 || fragIdx >= fragCount) throw IOException("Invalid video fragment header")
@@ -361,12 +395,12 @@ class CastReceiverServer(
                             if (acc.size() + sliceLen > MAX_VIDEO_PACKET) throw IOException("Reassembled video frame exceeds limit")
                             acc.write(packet.payload, 4, sliceLen)
                             expectedFragmentIndex += 1
-                            bytes += sliceLen
+                            bytes.addAndGet(sliceLen.toLong())
                             if (expectedFragmentIndex == expectedFragmentCount) {
                                 val fullFrame = acc.toByteArray()
                                 fragmentBuffer = null
                                 onVideo(fullFrame, fragmentTimestampUs, (fragmentFlags and CastProtocol.FLAG_KEY_FRAME) != 0)
-                                frames += 1
+                                frames.incrementAndGet()
                             }
                         } else {
                             fragmentBuffer = null
@@ -380,11 +414,11 @@ class CastReceiverServer(
                             "pcm_s24le" -> packet.payload.size % stride24 != 0
                             else -> false
                         }
-                        if (packet.flags != 0 || !configured || packet.payload.isEmpty() || packet.payload.size > MAX_AUDIO_PACKET || misalignedPcm) {
+                        if (packet.flags != 0 || !configured.get() || packet.payload.isEmpty() || packet.payload.size > MAX_AUDIO_PACKET || misalignedPcm) {
                             throw IOException("Invalid audio packet")
                         }
                         onAudio(packet.payload, packet.timestampUs)
-                        bytes += packet.payload.size
+                        bytes.addAndGet(packet.payload.size.toLong())
                     }
                     CastProtocol.Type.PING -> {
                         if (packet.flags !in 0..CastProtocol.FLAG_WINDOWS_ORIGIN_PING || packet.payload.isNotEmpty()) throw IOException("Invalid PING packet")
@@ -430,15 +464,6 @@ class CastReceiverServer(
                         return true
                     }
                     else -> throw IOException("Unsupported message type ${packet.type}")
-                }
-                val now = System.nanoTime()
-                val elapsed = now - startedAt
-                if (elapsed >= STATS_WINDOW_NS) {
-                    val seconds = elapsed / 1_000_000_000.0
-                    onStats(frames / seconds, (bytes * 8.0 / seconds) / 1_000_000.0)
-                    frames = 0
-                    bytes = 0L
-                    startedAt = now
                 }
             }
         } finally {

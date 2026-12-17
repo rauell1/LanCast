@@ -1,4 +1,5 @@
 import { FLAG_KEY_FRAME, MESSAGE } from "../shared/protocol";
+import { extractAnnexBParameterSets, normalizeEncodedChunk, toUint8Array } from "./bitstream";
 import { audioCodecCandidates, codecCandidates, codecString, codecStrings } from "./codecs";
 import { calculateEncoderDimensions } from "./encoderDimensions";
 import { FramePacer } from "./framePacer";
@@ -41,7 +42,10 @@ interface FrameConstructorLike {
   new(source: CanvasImageSource | FrameLike, init: { timestamp: number }): FrameLike;
 }
 interface EncoderConstructorLike {
-  new(init: { output: (chunk: EncodedChunkLike) => void; error: (error: DOMException) => void }): EncoderLike;
+  new(init: {
+    output: (chunk: EncodedChunkLike, metadata?: { decoderConfig?: { description?: BufferSource } }) => void;
+    error: (error: DOMException) => void;
+  }): EncoderLike;
   isConfigSupported(config: EncoderConfigLike): Promise<{ supported: boolean }>;
 }
 interface TrackProcessorLike {
@@ -214,16 +218,30 @@ export async function startCapture(
   const previewW = isWebPreview ? 640 : Math.round(maxHeight * 16 / 9);
   const previewH = isWebPreview ? 360 : maxHeight;
   const previewFps = isWebPreview ? Math.min(15, settings.fps) : settings.fps;
-  const stream = usePreviewStream
-    ? (patternHandle = createTestPatternStream(previewW, previewH, previewFps, settings.systemAudio)).stream
-    : await navigator.mediaDevices.getDisplayMedia({
-      video: {
-        frameRate: { ideal: settings.fps, max: settings.fps },
-        height: { ideal: maxHeight },
-        width: { ideal: Math.round(maxHeight * 16 / 9) },
-      },
-      audio: settings.systemAudio,
-    });
+  const displayVideoConstraints = {
+    frameRate: { ideal: settings.fps, max: settings.fps },
+    height: { ideal: maxHeight },
+    width: { ideal: Math.round(maxHeight * 16 / 9) },
+  };
+  let stream: MediaStream;
+  if (usePreviewStream) {
+    patternHandle = createTestPatternStream(previewW, previewH, previewFps, settings.systemAudio);
+    stream = patternHandle.stream;
+  } else {
+    try {
+      stream = await navigator.mediaDevices.getDisplayMedia({
+        video: displayVideoConstraints,
+        audio: settings.systemAudio,
+      });
+    } catch (firstError) {
+      if (!settings.systemAudio) throw firstError;
+      // Windows 11 system audio loopback can fail on certain audio drivers; fall back to video-only cleanly.
+      stream = await navigator.mediaDevices.getDisplayMedia({
+        video: displayVideoConstraints,
+        audio: false,
+      });
+    }
+  }
   const releaseTracks = () => {
     if (patternHandle) {
       patternHandle.stop();
@@ -361,14 +379,15 @@ export async function startCapture(
       canvas = document.createElement("canvas");
       canvas.width = frameWidth;
       canvas.height = frameHeight;
-      context = canvas.getContext("2d", { alpha: false, desynchronized: true });
+      context = canvas.getContext("2d", { alpha: false, desynchronized: true, colorSpace: "srgb" });
+      if (context) context.imageSmoothingQuality = "high";
     }
     return context;
   };
 
   let selectedConfig: EncoderConfigLike | null = null;
   let selectedCodec: VideoCodecName = "h264";
-  search: for (const codec of codecCandidates(settings.codec, receiverCodecs)) {
+  search: for (const codec of codecCandidates(settings.codec, receiverCodecs, settings.hdrMode ?? "sdr")) {
     const accelerations = codec === "h264" ? (["prefer-hardware", "prefer-software"] as const) : (["prefer-hardware"] as const);
     for (const codecStr of codecStrings(codec, settings.resolution, settings.fps, settings.hdrMode ?? "sdr")) {
       const baseConfig: Omit<EncoderConfigLike, "hardwareAcceleration"> = {
@@ -426,6 +445,11 @@ export async function startCapture(
   let pendingVideo = 0;
   let pendingAudio = 0;
   let frameCount = 0;
+  let framesSinceKeyFrame = 0;
+  const periodicKeyInterval = Math.max(30, settings.fps * 2);
+  let startupKeyTimers: number[] = [];
+  let cachedParameterSets: Uint8Array | null = null;
+  let cachedNalLengthSize = 4;
   let nextFrameHandle = 0;
   let frameCallbackHandle = 0;
   let audioContext: AudioContext | null = null;
@@ -486,17 +510,28 @@ export async function startCapture(
   };
 
   const createAndConfigureEncoder = (config: EncoderConfigLike): EncoderLike => {
+    cachedParameterSets = null;
+    cachedNalLengthSize = 4;
     const enc = new Encoder({
-      output: (chunk) => {
+      output: (chunk, metadata) => {
+        if (!mediaReady || stopped) return;
         const started = encodeStartMs.get(chunk.timestamp);
         if (started !== undefined) {
           encodeStartMs.delete(chunk.timestamp);
           const dur = Math.max(0, performance.now() - started);
           encodeMsEma = encodeMsEma === 0 ? dur : encodeMsEma * 0.85 + dur * 0.15;
         }
-        const bytes = new Uint8Array(chunk.byteLength);
-        chunk.copyTo(bytes);
-        void send(MESSAGE.VIDEO, chunk.type === "key" ? FLAG_KEY_FRAME : 0, chunk.timestamp, bytes, "video");
+        const desc = toUint8Array(metadata?.decoderConfig?.description);
+        if (desc && desc.byteLength > 0) {
+          const extracted = extractAnnexBParameterSets(desc, selectedCodec);
+          if (extracted.parameterSets) cachedParameterSets = extracted.parameterSets;
+          cachedNalLengthSize = extracted.nalLengthSize;
+        }
+        const raw = new Uint8Array(chunk.byteLength);
+        chunk.copyTo(raw);
+        const isKey = chunk.type === "key";
+        const bytes = normalizeEncodedChunk(raw, isKey, selectedCodec, cachedParameterSets, cachedNalLengthSize);
+        void send(MESSAGE.VIDEO, isKey ? FLAG_KEY_FRAME : 0, chunk.timestamp, bytes, "video");
       },
       error: (error) => {
         console.error("LanCast encoder error", error);
@@ -517,6 +552,7 @@ export async function startCapture(
             activeConfig = fallback;
             encoder = createAndConfigureEncoder(fallback);
             forceKeyFrame = true;
+            framesSinceKeyFrame = 0;
             void window.lancast.cast.sendPacket(MESSAGE.CONFIG, 0, 0, configPayload()).catch(() => undefined);
             return;
           } catch { /* Fall through to stop. */ }
@@ -528,6 +564,7 @@ export async function startCapture(
     return enc;
   };
 
+  let startWorkerPipeline: (() => void) | null = null;
   if (capturePipeline === "worker" && workerReadable) {
     try {
       const w = new Worker(new URL("./videoWorker.ts", import.meta.url), { type: "module" });
@@ -535,6 +572,7 @@ export async function startCapture(
         const msg = event.data;
         if (!msg || stopped) return;
         if (msg.type === "chunk" && msg.buffer instanceof ArrayBuffer) {
+          if (!mediaReady) return;
           encodeMsEma = typeof msg.encodeMs === "number" ? msg.encodeMs : encodeMsEma;
           workerEncoderQueue = typeof msg.encoderQueue === "number" ? msg.encoderQueue : 0;
           captureFrames += Number(msg.captureFrames) || 0;
@@ -561,21 +599,27 @@ export async function startCapture(
         hardwareAcceleration: "prefer-software",
         avc: { format: "annexb" },
       };
-      w.postMessage(
-        {
-          type: "start",
-          readable: workerReadable,
-          config: activeConfig,
-          fallbackConfig,
-          fps: settings.fps,
-          width: frameWidth,
-          height: frameHeight,
-          maxQueue: MAX_ENCODER_QUEUE,
-        },
-        [workerReadable as unknown as Transferable],
-      );
+      const pendingReadable = workerReadable;
       workerReadable = null;
       videoWorker = w;
+      // Defer starting the worker until AFTER MESSAGE.CONFIG has been sent to the TV,
+      // preventing Frame 0 (keyframe) from arriving before CONFIG and being dropped.
+      startWorkerPipeline = () => {
+        w.postMessage(
+          {
+            type: "start",
+            readable: pendingReadable,
+            config: activeConfig,
+            fallbackConfig,
+            codecName: selectedCodec,
+            fps: settings.fps,
+            width: frameWidth,
+            height: frameHeight,
+            maxQueue: MAX_ENCODER_QUEUE,
+          },
+          [pendingReadable as unknown as Transferable],
+        );
+      };
     } catch {
       capturePipeline = "direct";
       if (workerReadable) {
@@ -603,6 +647,8 @@ export async function startCapture(
   stopInternal = async () => {
     if (stopped) return;
     stopped = true;
+    for (const id of startupKeyTimers) window.clearTimeout(id);
+    startupKeyTimers = [];
     if (nextFrameHandle) cancelAnimationFrame(nextFrameHandle);
     const callbackVideo = video as (HTMLVideoElement & { cancelVideoFrameCallback?: (id: number) => void }) | null;
     if (frameCallbackHandle && callbackVideo?.cancelVideoFrameCallback) callbackVideo.cancelVideoFrameCallback(frameCallbackHandle);
@@ -633,7 +679,7 @@ export async function startCapture(
   };
 
   const framePacer = new FramePacer(settings.fps);
-  const encodeOneFrame = (rawFrame: FrameLike & { timestamp?: number }, width: number, height: number) => {
+  const encodeOneFrame = (rawFrame: FrameLike & { timestamp?: number }) => {
     const captureTsUs = typeof rawFrame.timestamp === "number" && Number.isFinite(rawFrame.timestamp) && rawFrame.timestamp >= 0
       ? Math.round(rawFrame.timestamp)
       : Math.round(performance.now() * 1_000);
@@ -648,35 +694,44 @@ export async function startCapture(
       return;
     }
     captureFrames++;
-    // Long GOP policy: keyframes only on start, resync, or explicit TV CONTROL keyframe request.
-    const keyFrame = forceKeyFrame || frameCount === 0;
+    const keyFrame = forceKeyFrame || frameCount === 0 || framesSinceKeyFrame >= periodicKeyInterval;
     try {
-      if (width === frameWidth && height === frameHeight) {
+      // Always normalize desktop VideoFrames through an sRGB 2D canvas on Windows 11
+      // to avoid raw D3D11/WGC NV12 hardware-encoder dark-green frames.
+      const ctx = getCanvasContext();
+      if (ctx && canvas) {
+        ctx.drawImage(rawFrame as unknown as CanvasImageSource, 0, 0, frameWidth, frameHeight);
+        const normalized = new Frame(canvas, { timestamp: captureTsUs });
+        try {
+          recordEncodeStart(captureTsUs);
+          encoder.encode(normalized, { keyFrame });
+          if (keyFrame) {
+            forceKeyFrame = false;
+            framesSinceKeyFrame = 0;
+          } else {
+            framesSinceKeyFrame++;
+          }
+          frameCount++;
+        } finally {
+          normalized.close();
+        }
+        rawFrame.close();
+      } else {
         const wrapped = new Frame(rawFrame, { timestamp: captureTsUs });
         try {
           recordEncodeStart(captureTsUs);
           encoder.encode(wrapped, { keyFrame });
-          if (keyFrame) forceKeyFrame = false;
+          if (keyFrame) {
+            forceKeyFrame = false;
+            framesSinceKeyFrame = 0;
+          } else {
+            framesSinceKeyFrame++;
+          }
           frameCount++;
         } finally {
           wrapped.close();
           rawFrame.close();
         }
-      } else {
-        const ctx = getCanvasContext();
-        if (ctx && canvas) {
-          ctx.drawImage(rawFrame as unknown as CanvasImageSource, 0, 0, frameWidth, frameHeight);
-          const scaled = new Frame(canvas, { timestamp: captureTsUs });
-          try {
-            recordEncodeStart(captureTsUs);
-            encoder.encode(scaled, { keyFrame });
-            if (keyFrame) forceKeyFrame = false;
-            frameCount++;
-          } finally {
-            scaled.close();
-          }
-        }
-        rawFrame.close();
       }
     } catch (error) {
       try { rawFrame.close(); } catch { /* Ignore */ }
@@ -688,14 +743,14 @@ export async function startCapture(
     if (firstDirectFrame) {
       const f = firstDirectFrame;
       firstDirectFrame = null;
-      encodeOneFrame(f, f.displayWidth || f.codedWidth || frameWidth, f.displayHeight || f.codedHeight || frameHeight);
+      encodeOneFrame(f);
     }
     while (!stopped) {
       try {
         const { value, done } = await activeReader.read();
         if (done || !value) break;
         if (stopped) { value.close(); break; }
-        encodeOneFrame(value, value.displayWidth || value.codedWidth || frameWidth, value.displayHeight || value.codedHeight || frameHeight);
+        encodeOneFrame(value);
       } catch {
         break;
       }
@@ -723,11 +778,16 @@ export async function startCapture(
             }
           }
           const frame = new Frame(frameSource, { timestamp: timestampUs });
-          const keyFrame = forceKeyFrame || frameCount === 0;
+          const keyFrame = forceKeyFrame || frameCount === 0 || framesSinceKeyFrame >= periodicKeyInterval;
           try {
             recordEncodeStart(timestampUs);
             encoder.encode(frame, { keyFrame });
-            if (keyFrame) forceKeyFrame = false;
+            if (keyFrame) {
+              forceKeyFrame = false;
+              framesSinceKeyFrame = 0;
+            } else {
+              framesSinceKeyFrame++;
+            }
             frameCount++;
           } finally { frame.close(); }
         } catch (error) {
@@ -889,6 +949,8 @@ export async function startCapture(
     height: frameHeight,
     videoCodec: selectedCodec,
     hdrMode: settings.hdrMode ?? "sdr",
+    hdr10: (settings.hdrMode ?? "sdr") === "hdr10",
+    lowLatency: settings.lowLatency,
     audioCodec: audioAvailable ? selectedAudioCodec : "pcm_s16le",
     audioSampleRate: AUDIO_SAMPLE_RATE,
     audioChannels: settings.audioChannels ?? AUDIO_CHANNELS,
@@ -918,9 +980,19 @@ export async function startCapture(
   };
   videoTrack.addEventListener("ended", handleCaptureEnded, { once: true });
 
-  if (capturePipeline === "direct" && reader) {
+  if (capturePipeline === "worker" && startWorkerPipeline) {
+    startWorkerPipeline();
+  } else if (capturePipeline === "direct" && reader) {
+    startupKeyTimers.push(
+      window.setTimeout(() => { if (!stopped) forceKeyFrame = true; }, 650),
+      window.setTimeout(() => { if (!stopped) forceKeyFrame = true; }, 1_800),
+    );
     void runDirectCaptureLoop(reader);
   } else if (capturePipeline === "video" && video) {
+    startupKeyTimers.push(
+      window.setTimeout(() => { if (!stopped) forceKeyFrame = true; }, 650),
+      window.setTimeout(() => { if (!stopped) forceKeyFrame = true; }, 1_800),
+    );
     const callbackVideo = video as HTMLVideoElement & { requestVideoFrameCallback?: (callback: (time: number) => void) => number };
     if (callbackVideo.requestVideoFrameCallback) frameCallbackHandle = callbackVideo.requestVideoFrameCallback(drawAndEncode);
     else nextFrameHandle = requestAnimationFrame(drawAndEncode);

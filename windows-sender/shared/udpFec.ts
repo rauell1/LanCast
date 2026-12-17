@@ -15,6 +15,7 @@ export const DEFAULT_FEC_GROUP_SIZE = 4;
 export const UDP_FLAG_KEY_FRAME = 1 << 0;
 export const UDP_FLAG_AUDIO = 1 << 1;
 export const UDP_FLAG_FEC_PARITY = 1 << 2;
+export const UDP_FLAG_PROBE = 1 << 3;
 
 export interface UdpMediaShard {
   seq: number;

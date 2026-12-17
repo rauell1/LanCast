@@ -38,6 +38,7 @@ class HardwareVideoDecoder(
     private val lock = Any()
     private val enqueueTimesNs = ConcurrentHashMap<Long, Long>()
     private val droppedCounter = AtomicLong(0L)
+    private val decodedCounter = AtomicLong(0L)
     private val pacer = VideoFramePacer()
 
     @Volatile private var surface: Surface? = null
@@ -53,6 +54,7 @@ class HardwareVideoDecoder(
     @Volatile var avgDecodeMs: Double = 0.0
         private set
     val droppedFrames: Long get() = droppedCounter.get()
+    val decodedFrames: Long get() = decodedCounter.get()
     val queueDepth: Int get() = queue.size
     val jitterBufferMs: Double get() = pacer.targetBufferNs / 1_000_000.0
 
@@ -158,6 +160,11 @@ class HardwareVideoDecoder(
         onNeedKeyFrame()
     }
 
+    private fun requestKeyFrameImmediate() {
+        lastKeyFrameRequestMs = SystemClock.elapsedRealtime()
+        onNeedKeyFrame()
+    }
+
     private fun applySurfaceFrameRate(target: Surface?, fps: Int) {
         if (target == null || !target.isValid) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -174,6 +181,7 @@ class HardwareVideoDecoder(
         availableInputIndices.clear()
         enqueueTimesNs.clear()
         droppedCounter.set(0L)
+        decodedCounter.set(0L)
         avgDecodeMs = 0.0
         pacer.reset()
         synchronized(intervalLock) {
@@ -196,15 +204,55 @@ class HardwareVideoDecoder(
         }
     }
 
+    private fun createConfiguredDecoder(
+        mime: String,
+        videoWidth: Int,
+        videoHeight: Int,
+        target: Surface,
+        callback: MediaCodec.Callback?,
+        handler: Handler?
+    ): MediaCodec {
+        val candidateNames = ArrayList<String?>()
+        candidateNames.add(null) // Platform default decoder first
+        try {
+            val infos = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+            for (info in infos) {
+                if (!info.isEncoder && info.supportedTypes.any { it.equals(mime, ignoreCase = true) }) {
+                    candidateNames.add(info.name)
+                }
+            }
+        } catch (_: Exception) { }
+
+        var lastError: Exception? = null
+        val attempts = listOf(true, false)
+        for (codecName in candidateNames.distinct()) {
+            for (allowLowLatency in attempts) {
+                var decoder: MediaCodec? = null
+                try {
+                    decoder = if (codecName == null) MediaCodec.createDecoderByType(mime) else MediaCodec.createByCodecName(codecName)
+                    val format = buildFormat(decoder, mime, videoWidth, videoHeight, allowLowLatency)
+                    if (callback != null && handler != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        decoder.setCallback(callback, handler)
+                    }
+                    decoder.configure(format, target, null, 0)
+                    try { decoder.setVideoScalingMode(MediaCodec.VIDEO_SCALING_MODE_SCALE_TO_FIT) } catch (_: Exception) { }
+                    return decoder
+                } catch (e: Exception) {
+                    lastError = e
+                    try { decoder?.release() } catch (_: Exception) { }
+                }
+            }
+        }
+        throw lastError ?: IllegalStateException("No compatible decoder available for $mime")
+    }
+
     private fun startAsyncLocked(target: Surface, videoWidth: Int, videoHeight: Int, mime: String) {
         val thread = HandlerThread("LanCast-Codec", Process.THREAD_PRIORITY_DISPLAY).apply { start() }
         codecThread = thread
         val handler = Handler(thread.looper)
         handler.post {
             try {
-                val decoder = MediaCodec.createDecoderByType(mime)
-                val format = buildFormat(decoder, mime, videoWidth, videoHeight)
-                decoder.setCallback(object : MediaCodec.Callback() {
+                val callback = object : MediaCodec.Callback() {
                     override fun onInputBufferAvailable(codec: MediaCodec, index: Int) {
                         if (!running.get()) return
                         availableInputIndices.offer(index)
@@ -212,7 +260,7 @@ class HardwareVideoDecoder(
                     }
 
                     override fun onOutputBufferAvailable(codec: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
-                        if (!running.get()) {
+                        if (!running.get() || info.size <= 0 || (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
                             try { codec.releaseOutputBuffer(index, false) } catch (_: Exception) { }
                             return
                         }
@@ -228,20 +276,21 @@ class HardwareVideoDecoder(
                             try {
                                 codec.flush()
                                 codec.start()
-                                requestKeyFrame()
+                                requestKeyFrameImmediate()
                                 return
                             } catch (_: Exception) { }
                         }
-                        requestKeyFrame()
+                        requestKeyFrameImmediate()
                         onError(e.message ?: "Video decoder error")
                     }
 
                     override fun onOutputFormatChanged(codec: MediaCodec, format: MediaFormat) = Unit
-                }, handler)
-                decoder.configure(format, target, null, 0)
-                try { decoder.setVideoScalingMode(MediaCodec.VIDEO_SCALING_MODE_SCALE_TO_FIT) } catch (_: Exception) { }
+                }
+                val decoder = createConfiguredDecoder(mime, videoWidth, videoHeight, target, callback, handler)
                 asyncCodec = decoder
                 decoder.start()
+                // Ask sender for an immediate IDR keyframe now that both Surface and MediaCodec are ready.
+                requestKeyFrameImmediate()
             } catch (e: Exception) {
                 if (running.get()) onError(e.message ?: "Video decoder failed to start")
             }
@@ -266,7 +315,8 @@ class HardwareVideoDecoder(
                     input.put(frame.bytes)
                     if (enqueueTimesNs.size > 32) enqueueTimesNs.clear()
                     enqueueTimesNs[frame.ptsUs] = SystemClock.elapsedRealtimeNanos()
-                    codec.queueInputBuffer(inputIndex, 0, frame.bytes.size, frame.ptsUs, 0)
+                    val flags = if (frame.keyFrame) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+                    codec.queueInputBuffer(inputIndex, 0, frame.bytes.size, frame.ptsUs, flags)
                 } catch (_: IllegalStateException) {
                     break
                 }
@@ -296,25 +346,26 @@ class HardwareVideoDecoder(
         lastRenderedPtsUs = 0L
     }
 
-    private fun buildFormat(decoder: MediaCodec, mime: String, videoWidth: Int, videoHeight: Int): MediaFormat {
+    private fun buildFormat(
+        decoder: MediaCodec,
+        mime: String,
+        videoWidth: Int,
+        videoHeight: Int,
+        allowLowLatency: Boolean = true
+    ): MediaFormat {
         val format = MediaFormat.createVideoFormat(mime, videoWidth, videoHeight)
         format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, MAX_FRAME_BYTES)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             format.setInteger(MediaFormat.KEY_PRIORITY, 0)
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            if (hdr10Enabled) {
-                format.setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT2020)
-                format.setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_ST2084)
-                format.setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
-            } else {
-                // Standard desktop sRGB / BT.709 signaling for accurate color reproduction.
-                format.setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)
-                format.setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
-                format.setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
-            }
+        // Only override color keys explicitly for HDR10. For SDR streams, let the bitstream VUI drive
+        // colorimetry so Android TV SoC decoders never mismatch YUV matrix/range into green output.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && hdr10Enabled) {
+            format.setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT2020)
+            format.setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_ST2084)
+            format.setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        if (allowLowLatency && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val supportsLowLatency = try {
                 decoder.codecInfo.getCapabilitiesForType(mime)
                     .isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency)
@@ -325,6 +376,7 @@ class HardwareVideoDecoder(
     }
 
     private fun renderOutputBuffer(codec: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
+        decodedCounter.incrementAndGet()
         val nowElapsedNs = SystemClock.elapsedRealtimeNanos()
         synchronized(intervalLock) {
             if (lastRenderNs > 0L) {
@@ -342,15 +394,19 @@ class HardwareVideoDecoder(
                 val decodeMs = ((nowElapsedNs - queuedAt).coerceAtLeast(0L)) / 1_000_000.0
                 avgDecodeMs = if (avgDecodeMs <= 0.0) decodeMs else (avgDecodeMs * 0.85 + decodeMs * 0.15)
             }
+            val renderTimeNs = pacer.computeRenderTimeNs(
+                info.presentationTimeUs,
+                System.nanoTime(),
+                masterClockOffsetNsProvider()
+            )
+            try {
+                codec.releaseOutputBuffer(index, renderTimeNs)
+            } catch (_: IllegalStateException) { }
+        } else {
+            try {
+                codec.releaseOutputBuffer(index, true)
+            } catch (_: IllegalStateException) { }
         }
-        val renderTimeNs = pacer.computeRenderTimeNs(
-            info.presentationTimeUs,
-            System.nanoTime(),
-            masterClockOffsetNsProvider()
-        )
-        try {
-            codec.releaseOutputBuffer(index, renderTimeNs)
-        } catch (_: IllegalStateException) { }
     }
 
     /** Synchronous decode path preserved for Android 5.1 (API 22) compatibility. */
@@ -358,11 +414,9 @@ class HardwareVideoDecoder(
         try { Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY) } catch (_: Exception) { }
         var decoder: MediaCodec? = null
         try {
-            decoder = MediaCodec.createDecoderByType(mime)
-            val format = buildFormat(decoder, mime, videoWidth, videoHeight)
-            decoder.configure(format, target, null, 0)
-            try { decoder.setVideoScalingMode(MediaCodec.VIDEO_SCALING_MODE_SCALE_TO_FIT) } catch (_: Exception) { }
+            decoder = createConfiguredDecoder(mime, videoWidth, videoHeight, target, null, null)
             decoder.start()
+            requestKeyFrameImmediate()
             val info = MediaCodec.BufferInfo()
             while (running.get() && target.isValid) {
                 drainOutputLegacy(decoder, info)
@@ -378,7 +432,8 @@ class HardwareVideoDecoder(
                 input.put(frame.bytes)
                 if (enqueueTimesNs.size > 32) enqueueTimesNs.clear()
                 enqueueTimesNs[frame.ptsUs] = SystemClock.elapsedRealtimeNanos()
-                decoder.queueInputBuffer(inputIndex, 0, frame.bytes.size, frame.ptsUs, 0)
+                val flags = if (frame.keyFrame) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+                decoder.queueInputBuffer(inputIndex, 0, frame.bytes.size, frame.ptsUs, flags)
             }
         } catch (e: Exception) {
             if (running.get()) onError(e.message ?: "Video decoder failed")
@@ -393,7 +448,13 @@ class HardwareVideoDecoder(
         while (true) {
             val index = codec.dequeueOutputBuffer(info, 0)
             when {
-                index >= 0 -> renderOutputBuffer(codec, index, info)
+                index >= 0 -> {
+                    if (info.size <= 0 || (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
+                        try { codec.releaseOutputBuffer(index, false) } catch (_: Exception) { }
+                    } else {
+                        renderOutputBuffer(codec, index, info)
+                    }
+                }
                 index == MediaCodec.INFO_TRY_AGAIN_LATER -> return
                 index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> Unit
                 else -> return

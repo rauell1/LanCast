@@ -57,14 +57,32 @@ export class VirtualDisplayManager {
   }
 
   async setExtended(enabled: boolean, width: number, height: number, refreshHz: number): Promise<VirtualDisplayConfig> {
+    const targetW = Math.min(3840, Math.max(1280, Math.round(width)));
+    const targetH = Math.min(2160, Math.max(720, Math.round(height)));
+    const targetHz = refreshHz === 120 ? 120 : refreshHz === 30 ? 30 : 60;
+    if (enabled && !this.state.driverAvailable) {
+      await this.detectDriver();
+      if (!this.state.driverAvailable) {
+        this.state = {
+          ...this.state,
+          enabled: false,
+          width: targetW,
+          height: targetH,
+          refreshHz: targetHz,
+          statusMessage:
+            "No Windows Virtual Display Driver (IDD) detected on this PC — casting your active display in mirror mode instead.",
+        };
+        return this.getState();
+      }
+    }
     this.state = {
       ...this.state,
       enabled,
-      width: Math.min(3840, Math.max(1280, Math.round(width))),
-      height: Math.min(2160, Math.max(720, Math.round(height))),
-      refreshHz: refreshHz === 120 ? 120 : refreshHz === 30 ? 30 : 60,
+      width: targetW,
+      height: targetH,
+      refreshHz: targetHz,
       statusMessage: enabled
-        ? `Extended wireless display active (${width}×${height} @ ${refreshHz} Hz)`
+        ? `Extended wireless display active (${targetW}×${targetH} @ ${targetHz} Hz)`
         : "Extended display disabled",
     };
     return this.getState();

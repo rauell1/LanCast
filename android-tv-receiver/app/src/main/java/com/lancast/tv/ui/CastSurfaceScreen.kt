@@ -72,6 +72,7 @@ fun CastSurfaceScreen(
     latencyMs: Double?,
     decodeMs: Double,
     droppedFrames: Long,
+    decodedFrames: Long = 0L,
     p95JitterMs: Double = 0.0,
     videoQueueDepth: Int = 0,
     audioBufferMs: Int = 0,
@@ -107,8 +108,8 @@ fun CastSurfaceScreen(
             pausedSeconds.longValue += 1L
         }
     }
-    LaunchedEffect(showOverlay.value, interactionTick.longValue, paused) {
-        if (showOverlay.value && !paused) {
+    LaunchedEffect(showOverlay.value, interactionTick.longValue, paused, decodedFrames > 0L) {
+        if (showOverlay.value && !paused && decodedFrames > 0L) {
             delay(OVERLAY_AUTO_HIDE_MS)
             showOverlay.value = false
         }
@@ -197,6 +198,7 @@ fun CastSurfaceScreen(
             modifier = surfaceModifier,
             factory = {
                 SurfaceView(context).apply {
+                    keepScreenOn = true
                     holder.addCallback(object : SurfaceHolder.Callback {
                         override fun surfaceCreated(holder: SurfaceHolder) { onSurfaceChanged(holder.surface) }
                         override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) { onSurfaceChanged(holder.surface) }
@@ -207,10 +209,6 @@ fun CastSurfaceScreen(
                         if (showOverlay.value) bumpOverlay()
                     }
                 }
-            },
-            update = { view ->
-                view.holder.setSizeFromLayout()
-                view.requestLayout()
             }
         )
         if (paused) {
@@ -258,7 +256,11 @@ fun CastSurfaceScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("LanCast · Encrypted LAN Stream", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                            Text(status, color = Color(0xFFC0C3D4), fontSize = 13.sp)
+                            Text(
+                                if (decodedFrames == 0L && width > 0) "$status · Waiting for first video frame…" else status,
+                                color = Color(0xFFC0C3D4),
+                                fontSize = 13.sp
+                            )
                         }
                         val avLabel = measuredAvOffsetMs?.let { "${if (it >= 0) "+" else ""}${"%.0f".format(it)} ms" } ?: "n/a"
                         Text(

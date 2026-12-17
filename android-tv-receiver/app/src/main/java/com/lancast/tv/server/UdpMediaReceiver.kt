@@ -17,7 +17,8 @@ class UdpMediaReceiver(
     noncePrefix: ByteArray,
     private val onVideo: (ByteArray, Long, Boolean) -> Unit,
     private val onAudio: (ByteArray, Long) -> Unit,
-    private val onNack: (List<Int>) -> Unit = {}
+    private val onNack: (List<Int>) -> Unit = {},
+    private val onProbe: () -> Unit = {}
 ) {
     private val udpPrefix = ByteArray(4) { i -> (noncePrefix[i].toInt() xor 0x55).toByte() }
     private val keySpec = SecretKeySpec(key, "AES")
@@ -37,6 +38,7 @@ class UdpMediaReceiver(
     }
 
     private val pending = LinkedHashMap<Int, PendingFrame>()
+    private val completedFrames = LinkedHashSet<Int>()
     private val seenSeqs = HashSet<Int>()
     private var highestSeq = -1
     var boundPort: Int = 0
@@ -62,6 +64,7 @@ class UdpMediaReceiver(
         thread?.interrupt()
         thread = null
         pending.clear()
+        completedFrames.clear()
         seenSeqs.clear()
     }
 
@@ -92,6 +95,10 @@ class UdpMediaReceiver(
                 cipher.updateAAD(aad)
                 val plain = cipher.doFinal(buf, HEADER_SIZE, packet.length - HEADER_SIZE)
 
+                if ((flags and FLAG_PROBE) != 0) {
+                    onProbe()
+                    continue
+                }
                 ingestShard(seq, frameId, shardIndex, shardCount, fecBlockId, fecBlockSize, flags, timestampUs, plain)
             } catch (_: Exception) {
                 if (!running.get()) break
@@ -110,13 +117,18 @@ class UdpMediaReceiver(
         timestampUs: Long,
         payload: ByteArray
     ) {
+        if (shardCount !in 1..4096 || shardIndex !in 0 until shardCount) return
         seenSeqs.add(seq)
         if (seq > highestSeq) highestSeq = seq
         if (seenSeqs.size > 4096) {
             seenSeqs.removeAll { it < highestSeq - 2048 }
         }
+        if (completedFrames.contains(frameId)) return
         val frame = pending.getOrPut(frameId) {
-            if (pending.size >= 16) pending.remove(pending.keys.first())
+            if (pending.size >= 24) {
+                val evictKey = pending.entries.firstOrNull { !it.value.isKey }?.key ?: pending.keys.first()
+                pending.remove(evictKey)
+            }
             PendingFrame(shardCount, (flags and FLAG_AUDIO) != 0, (flags and FLAG_KEY_FRAME) != 0, timestampUs)
         }
         if ((flags and FLAG_FEC_PARITY) != 0) {
@@ -160,6 +172,8 @@ class UdpMediaReceiver(
                 offset += part.size
             }
             pending.remove(frameId)
+            completedFrames.add(frameId)
+            if (completedFrames.size > 128) completedFrames.remove(completedFrames.first())
             if (frame.isAudio) onAudio(assembled, frame.timestampUs)
             else onVideo(assembled, frame.timestampUs, frame.isKey)
         } else if (highestSeq > 4) {
@@ -175,5 +189,6 @@ class UdpMediaReceiver(
         private const val FLAG_KEY_FRAME = 1
         private const val FLAG_AUDIO = 2
         private const val FLAG_FEC_PARITY = 4
+        private const val FLAG_PROBE = 8
     }
 }

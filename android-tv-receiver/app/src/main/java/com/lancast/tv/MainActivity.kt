@@ -62,6 +62,7 @@ private data class ReceiverUiState(
     val latencyMs: Double? = null,
     val decodeMs: Double = 0.0,
     val droppedFrames: Long = 0L,
+    val decodedFrames: Long = 0L,
     val p95JitterMs: Double = 0.0,
     val videoQueueDepth: Int = 0,
     val audioBufferMs: Int = 0,
@@ -141,6 +142,7 @@ class MainActivity : ComponentActivity() {
                         status = if (!connected) idle else uiState.status,
                         muted = if (connected) false else uiState.muted,
                         latencyMs = null,
+                        decodedFrames = if (connected) uiState.decodedFrames else 0L,
                         paused = false
                     )
                     if (connected) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -208,6 +210,7 @@ class MainActivity : ComponentActivity() {
                         bitrateMbps = bitrate,
                         decodeMs = videoDecoder.avgDecodeMs,
                         droppedFrames = videoDecoder.droppedFrames,
+                        decodedFrames = videoDecoder.decodedFrames,
                         p95JitterMs = jitter,
                         videoQueueDepth = videoDecoder.queueDepth,
                         audioBufferMs = audioPlayer.bufferedMs,
@@ -232,6 +235,7 @@ class MainActivity : ComponentActivity() {
                     .put("audioBufferMs", audioPlayer.bufferedMs)
                     .put("audioUnderruns", audioPlayer.underrunCount)
                     .put("droppedFrames", videoDecoder.droppedFrames)
+                    .put("decodedFrames", videoDecoder.decodedFrames)
             },
             onClipboardSync = { text ->
                 runOnUiThread {
@@ -281,6 +285,7 @@ class MainActivity : ComponentActivity() {
                         latencyMs = uiState.latencyMs,
                         decodeMs = uiState.decodeMs,
                         droppedFrames = uiState.droppedFrames,
+                        decodedFrames = uiState.decodedFrames,
                         p95JitterMs = uiState.p95JitterMs,
                         videoQueueDepth = uiState.videoQueueDepth,
                         audioBufferMs = uiState.audioBufferMs,

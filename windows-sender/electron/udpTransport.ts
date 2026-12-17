@@ -6,12 +6,14 @@ import {
   decodeUdpShard,
   encodeUdpShard,
   packetizeFrameWithFec,
+  UDP_FLAG_PROBE,
   type UdpMediaShard,
 } from "../shared/udpFec";
 import { concatBytes } from "../shared/protocol";
 
 const TAG_LENGTH = 16;
-const RETRANSMIT_HISTORY_SIZE = 512;
+const RETRANSMIT_HISTORY_SIZE = 2048;
+const PROBE_PAYLOAD = new TextEncoder().encode("LC_PROBE");
 
 export interface UdpTransportOptions {
   remoteHost: string;
@@ -60,6 +62,26 @@ export class UdpMediaTransport {
     try { this.socket.close(); } catch { /* Ignore */ }
     this.socket = null;
     this.history.clear();
+  }
+
+  /** Sends a tiny encrypted UDP probe shard so the TV can confirm UDP port reachability before media switches off TCP. */
+  sendProbe(): boolean {
+    if (!this.socket) return false;
+    const seq = this.nextSeq >>> 0;
+    this.nextSeq = (this.nextSeq + 1) >>> 0;
+    const sealed = this.sealShard({
+      seq,
+      frameId: 0,
+      shardIndex: 0,
+      shardCount: 1,
+      fecBlockId: 0,
+      fecBlockSize: 1,
+      flags: UDP_FLAG_PROBE,
+      timestampUs: 0,
+      payload: PROBE_PAYLOAD,
+    });
+    this.socket.send(Buffer.from(sealed), this.options.remotePort, this.options.remoteHost);
+    return true;
   }
 
   sendFrame(payload: Uint8Array, timestampUs: number, isAudio: boolean, isKeyFrame: boolean): number {
