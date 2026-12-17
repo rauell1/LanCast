@@ -13,20 +13,20 @@ LanCast is an open source, local network screen and audio casting suite. It has 
 
 ## Features
 
-- **Encrypted casting.** Pairing uses SPAKE2 (RFC 9382) with the TV's PIN, and every packet after that is sealed with AES-256-GCM. Someone else on the Wi-Fi cannot watch the stream or guess the PIN offline.
-- **Remembered TVs.** After pairing once with the PIN, a PC can reconnect to that TV without it. Forget a TV on the PC, or forget all PCs on the TV, at any time.
-- **Adaptive quality.** The sender watches latency, socket back pressure and dropped frames, cuts the bitrate quickly when Wi-Fi struggles, and raises it slowly when the link recovers, up to the maximum you choose.
-- **Automatic reconnect.** If the link drops for a moment, the sender keeps capturing and restores the session on its own, then resends the stream setup and a fresh keyframe.
-- **H.265 (HEVC) where available.** The TV reports which codecs it can decode. In Auto mode the sender uses hardware H.265 when both ends support it and falls back to H.264 otherwise.
-- **TV remote control.** Play/Pause pauses and resumes the cast, Up and Down change the quality, OK shows or hides the stats bar, and Mute mutes.
-- **Wi-Fi or USB.** Automatic discovery over mDNS and a UDP beacon, manual IP entry, or an ADB port forward over USB. The sender can also install the TV app over USB.
-- **Built-in TV updates.** The TV app can download and install the newest signed APK from GitHub Releases.
+- **Encrypted casting (Protocol v2 & v3).** Pairing uses SPAKE2 (RFC 9382) with the TV's PIN or QR code, and every packet after that is sealed with AES-256-GCM. Someone else on the Wi-Fi cannot watch the stream or guess the PIN offline.
+- **UDP + XOR-FEC low-latency transport.** Dual-plane transport pairs a reliable TCP control channel (`8989`) with an encrypted UDP media channel (`8990`) featuring XOR Forward Error Correction and NACK recovery to prevent Wi-Fi head-of-line stalls.
+- **10-bit HDR10, AV1 / H.265 / H.264 & 5.1 / 7.1 Surround.** Hardware-accelerated AV1, HEVC Main10 HDR10, and H.264 up to 4K 120 FPS alongside Opus up to 510 kbps, lossless 24-bit PCM, and 5.1 / 7.1 surround sound with per-app audio routing.
+- **Two-way HID & Virtual Wireless Display.** Control the PC from the receiver with encrypted remote mouse and keyboard events, or extend the desktop to your TV as a virtual wireless monitor.
+- **Multi-TV Sync & Zero-Install Web Receiver.** Broadcast one encoded stream to multiple TVs in sync, or open LanCast's built-in LAN Web Receiver directly in any smart TV, tablet, or laptop browser.
+- **QR Pairing, Remembered TVs & WoL / HDMI-CEC.** Pair via 4-digit PIN or QR code, reconnect automatically to trusted TVs, and wake sleeping TVs via Wake-on-LAN and HDMI-CEC active source switching.
+- **Studio Sender Dashboard & Command Palette (`Ctrl+K`).** Three-column studio workspace with live output preview monitor, hover-scrubbing bitrate/latency telemetry, per-TV profiles, and keyboard-first shortcuts (`Ctrl+K`, `Ctrl+Shift+P`, `M`, `K`).
+- **Wi-Fi, Ethernet, USB/ADB & Built-in Updates.** Automatic mDNS/UDP discovery, manual IP entry, USB/ADB port forwarding and APK sideloading, and in-app GitHub Releases updates on desktop and Android TV.
 
 ## Download
 
 <div align="justify">
 
-Get the latest build from [GitHub Releases](https://github.com/rauell1/LanCast/releases). Each release has signed TV APKs (`LanCast-TV-universal.apk`, plus `arm64-v8a` and `armeabi-v7a` builds), a Windows installer and a portable Windows EXE, and a `SHA256SUMS.txt` file for checking downloads. The TV app and the Windows app must both be 1.1.0 or newer to talk to each other, because protocol 2 is encrypted. An older app shows a message asking you to update.
+Get the latest build from [GitHub Releases](https://github.com/rauell1/LanCast/releases). Each release has signed TV APKs (`LanCast-TV-universal.apk`, plus `arm64-v8a` and `armeabi-v7a` builds), a Windows installer and a portable Windows EXE, macOS and Linux packages, and a `SHA256SUMS.txt` file for checking downloads. Protocol v3 peers remain backward-compatible with Protocol v2 peers.
 
 </div>
 
@@ -34,11 +34,11 @@ Get the latest build from [GitHub Releases](https://github.com/rauell1/LanCast/r
 
 ## Project layout
 
-- `android-tv-receiver/`: the Android TV app (API 22 and newer). Compose UI with D-pad navigation, NSD/UDP discovery, a TCP receiver, SPAKE2 pairing and AES-GCM decryption, hardware H.264/H.265 decoding to a `SurfaceView`, PCM playback through `AudioTrack`, and a GitHub Releases updater.
-- `windows-sender/`: the Windows desktop sender. Locked down Electron IPC, a React dashboard, screen and window selection, WebCodecs H.264/H.265 encoding with adaptive bitrate, optional system loopback audio, mDNS/UDP discovery, trusted TV storage, and optional ADB forwarding and sideloading.
+- `android-tv-receiver/`: the Android TV app (API 22 and newer). Jetpack Compose 10-foot UI with D-pad navigation, NSD/UDP discovery, TCP + UDP/XOR-FEC receiver, SPAKE2 pairing and AES-GCM decryption, hardware AV1/H.265/H.264 + HDR10 decoding to a `SurfaceView`, Opus/PCM/Surround playback through `AudioTrack`, HDMI-CEC wake, and a GitHub Releases updater.
+- `windows-sender/`: the desktop sender and built-in Web Receiver. Locked down Electron IPC + browser studio fallback, React 19 + TypeScript studio dashboard, screen/window/virtual display selection, WebCodecs AV1/H.265/H.264 encoding with adaptive bitrate, per-app loopback audio, multi-TV sync manager, two-way HID injector, Wake-on-LAN, and optional ADB forwarding and sideloading.
 - `protocol/`: shared cross platform test vectors that both apps check in their test suites.
 - `.github/workflows/`: Android and Windows build workflows and a tag driven release workflow.
-- [`PROTOCOL.md`](PROTOCOL.md): the version 2 wire format, handshake, encryption and limitations.
+- [`PROTOCOL.md`](PROTOCOL.md): the Protocol v2/v3 wire format, UDP/FEC media plane, HID input, handshake, encryption and limitations.
 - [`CHANGELOG.md`](CHANGELOG.md): what changed in each release.
 
 ## Compatibility

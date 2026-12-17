@@ -12,12 +12,14 @@ import java.nio.ByteBuffer
  * After the SPAKE2 handshake every payload is AES-256-GCM sealed with the 20-byte header as additional data.
  */
 object CastProtocol {
-    const val VERSION = 2
+    const val VERSION = 3
+    const val COMPAT_VERSION = 2
     const val LEGACY_VERSION = 1
     const val HEADER_SIZE = 20
     const val MAX_PAYLOAD = 8 * 1024 * 1024
     const val FLAG_KEY_FRAME = 1
     const val FLAG_WINDOWS_ORIGIN_PING = 1
+    const val FLAG_HDR10 = 1 shl 1
     private const val MAGIC = 0x4C435354 // LCST
 
     object Type {
@@ -38,6 +40,10 @@ object CastProtocol {
         const val CONTROL = 15
         const val STATS = 16
         const val VIDEO_FRAGMENT = 17
+        const val UDP_NEGOTIATE = 18
+        const val UDP_NACK = 19
+        const val HID_INPUT = 20
+        const val CEC_WAKE = 21
     }
 
     /** A packet as read from the wire; [header] holds the exact header bytes for authenticated decryption. */
@@ -59,7 +65,7 @@ object CastProtocol {
         if (buffer.int != MAGIC) throw IOException("Invalid LanCast packet magic")
         val version = buffer.get().toInt() and 0xff
         if (version == LEGACY_VERSION) throw LegacyProtocolException()
-        if (version != VERSION) throw IOException("Unsupported LanCast protocol version: $version")
+        if (version != COMPAT_VERSION && version != VERSION) throw IOException("Unsupported LanCast protocol version: $version")
         val type = buffer.get().toInt() and 0xff
         val flags = buffer.short.toInt() and 0xffff
         val timestamp = buffer.long

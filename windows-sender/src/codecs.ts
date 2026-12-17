@@ -1,10 +1,24 @@
-import type { AudioCodecName, AudioCodecPreference, CaptureFps, CaptureResolution, CodecPreference, VideoCodecName } from "./types";
+import type {
+  AudioChannels,
+  AudioCodecName,
+  AudioCodecPreference,
+  CaptureFps,
+  CaptureResolution,
+  CodecPreference,
+  HdrMode,
+  VideoCodecName,
+} from "./types";
 
 /**
- * WebCodecs codec strings for the chosen codec, output height, and frame rate.
- * For H.264, returns High profile first (sharper detail, CABAC) with Constrained Baseline as fallback.
+ * WebCodecs codec strings for the chosen codec, output height, frame rate, and HDR mode.
+ * For HDR10, prefers 10-bit AV1 / HEVC Main10 profiles with 8-bit fallback when hardware doesn't expose 10-bit WebCodecs.
  */
-export function codecStrings(codec: VideoCodecName, height: CaptureResolution, fps: CaptureFps): string[] {
+export function codecStrings(
+  codec: VideoCodecName,
+  height: CaptureResolution,
+  fps: CaptureFps,
+  hdrMode: HdrMode = "sdr",
+): string[] {
   if (codec === "av1") {
     const level = height >= 2160
       ? (fps >= 60 ? "13" : "12")
@@ -13,7 +27,9 @@ export function codecStrings(codec: VideoCodecName, height: CaptureResolution, f
         : height >= 1080
           ? (fps >= 120 ? "12" : fps >= 60 ? "09" : "08")
           : (fps >= 60 ? "08" : "05");
-    return [`av01.0.${level}M.08`];
+    return hdrMode === "hdr10"
+      ? [`av01.0.${level}M.10`, `av01.0.${level}M.08`]
+      : [`av01.0.${level}M.08`];
   }
   if (codec === "h264") {
     let level: string;
@@ -31,12 +47,20 @@ export function codecStrings(codec: VideoCodecName, height: CaptureResolution, f
       : height === 1080
         ? (fps >= 120 ? 150 : fps === 60 ? 123 : 120)
         : height === 720 && fps >= 60 ? 120 : 93;
-  return [`hvc1.1.6.L${level}.B0`];
+  // Main10 profile (profile_idc=2) when HDR10 is requested, falling back to Main (profile_idc=1).
+  return hdrMode === "hdr10"
+    ? [`hvc1.2.4.L${level}.B0`, `hvc1.1.6.L${level}.B0`]
+    : [`hvc1.1.6.L${level}.B0`];
 }
 
-/** Primary WebCodecs codec string for the chosen codec, output height and frame rate. */
-export function codecString(codec: VideoCodecName, height: CaptureResolution, fps: CaptureFps): string {
-  return codecStrings(codec, height, fps)[0];
+/** Primary WebCodecs codec string for the chosen codec, output height, frame rate, and HDR mode. */
+export function codecString(
+  codec: VideoCodecName,
+  height: CaptureResolution,
+  fps: CaptureFps,
+  hdrMode: HdrMode = "sdr",
+): string {
+  return codecStrings(codec, height, fps, hdrMode)[0];
 }
 
 /** Codecs to try, best first, given the user's preference and what the TV can decode. */
@@ -61,9 +85,9 @@ export function codecCandidates(preference: CodecPreference, receiverCodecs: rea
   return autoOrder;
 }
 
-export function codecLabel(codec: VideoCodecName): string {
-  if (codec === "av1") return "AV1";
-  return codec === "h265" ? "H.265 (HEVC)" : "H.264";
+export function codecLabel(codec: VideoCodecName, hdrMode: HdrMode = "sdr"): string {
+  const base = codec === "av1" ? "AV1" : codec === "h265" ? "H.265 (HEVC)" : "H.264";
+  return hdrMode === "hdr10" ? `${base} · HDR10 10-bit` : base;
 }
 
 /** Audio codecs to try, best first, given the user's preference and what the TV can decode. */
@@ -74,8 +98,9 @@ export function audioCodecCandidates(preference: AudioCodecPreference, receiverA
   return supported.includes("opus") ? ["opus", "pcm_s16le"] : ["pcm_s16le"];
 }
 
-export function audioCodecLabel(codec: AudioCodecName, opusBitrateKbps = 256): string {
-  if (codec === "pcm_s24le") return "Lossless PCM 24-bit";
-  if (codec === "opus") return opusBitrateKbps >= 500 ? "Opus 510 kbps Studio" : "Opus 256 kbps Hi-Fi";
-  return "Lossless PCM 16-bit";
+export function audioCodecLabel(codec: AudioCodecName, opusBitrateKbps = 256, channels: AudioChannels = 2): string {
+  const ch = channels === 8 ? "7.1 Surround" : channels === 6 ? "5.1 Surround" : "Stereo";
+  if (codec === "pcm_s24le") return `Lossless PCM 24-bit · ${ch}`;
+  if (codec === "opus") return opusBitrateKbps >= 500 ? `Opus 510 kbps Studio · ${ch}` : `Opus 256 kbps Hi-Fi · ${ch}`;
+  return `Lossless PCM 16-bit · ${ch}`;
 }

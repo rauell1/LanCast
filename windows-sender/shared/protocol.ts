@@ -1,18 +1,26 @@
 /**
- * LanCast LAN protocol, version 2. See PROTOCOL.md at the repository root.
+ * LanCast LAN protocol, versions 2 and 3. See PROTOCOL.md at the repository root.
  *
  * Every packet is a 20-byte big-endian header followed by its payload. After the
  * SPAKE2 handshake every payload is sealed with AES-256-GCM and the header is
  * authenticated as additional data, so the payload length in the header always
  * describes the bytes on the wire (ciphertext plus the 16-byte tag).
+ *
+ * Protocol 3 extends version 2 backwards-compatibly with:
+ * - UDP_NEGOTIATE (18) & UDP_NACK (19) for encrypted UDP media with XOR-FEC
+ * - HID_INPUT (20) for bidirectional TV gamepad/keyboard/mouse forwarding
+ * - CEC_WAKE (21) for HDMI-CEC wake & active-source switching
+ * - HDR10 metadata, 5.1/7.1 audio channels, and virtual display hints in CONFIG
  */
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
+export const COMPAT_PROTOCOL_VERSION = 2;
 export const LEGACY_PROTOCOL_VERSION = 1;
 export const HEADER_SIZE = 20;
 export const MAGIC = 0x4c435354; // "LCST"
 export const MAX_PAYLOAD = 8 * 1024 * 1024;
 export const FLAG_KEY_FRAME = 1;
 export const FLAG_WINDOWS_ORIGIN_PING = 1;
+export const FLAG_HDR10 = 1 << 1;
 
 export const MESSAGE = {
   HELLO: 1,
@@ -32,7 +40,25 @@ export const MESSAGE = {
   CONTROL: 15,
   STATS: 16,
   VIDEO_FRAGMENT: 17,
+  UDP_NEGOTIATE: 18,
+  UDP_NACK: 19,
+  HID_INPUT: 20,
+  CEC_WAKE: 21,
 } as const;
+
+export const PROTOCOL_FEATURES = [
+  "fragments",
+  "udp-media",
+  "fec",
+  "input-hid",
+  "hdr10",
+  "surround-51",
+  "surround-71",
+  "cec-wake",
+  "qr-pair",
+  "multi-tv",
+] as const;
+export type ProtocolFeature = (typeof PROTOCOL_FEATURES)[number];
 
 /** Remote-control actions the TV may ask the sender to perform. */
 export const CONTROL_ACTIONS = ["pause", "resume", "quality-up", "quality-down", "keyframe", "mute-toggle"] as const;
@@ -46,11 +72,23 @@ export interface Packet {
 }
 
 export interface ParsedPacket extends Packet {
+  /** Protocol version declared in the wire header (2 or 3). */
+  version: number;
   /** The exact header bytes received, used as AES-GCM additional data. */
   header: Uint8Array;
 }
 
-export function encodeHeader(type: number, flags: number, timestampUs: number, payloadLength: number, version = PROTOCOL_VERSION): Uint8Array {
+export function isSupportedProtocolVersion(version: number): boolean {
+  return version === COMPAT_PROTOCOL_VERSION || version === PROTOCOL_VERSION;
+}
+
+export function encodeHeader(
+  type: number,
+  flags: number,
+  timestampUs: number,
+  payloadLength: number,
+  version = COMPAT_PROTOCOL_VERSION,
+): Uint8Array {
   if (!Number.isInteger(type) || type < 0 || type > 255) throw new RangeError("Invalid message type");
   if (!Number.isInteger(flags) || flags < 0 || flags > 0xffff) throw new RangeError("Invalid packet flags");
   if (!Number.isSafeInteger(timestampUs) || timestampUs < 0) throw new RangeError("Invalid packet timestamp");
@@ -66,8 +104,8 @@ export function encodeHeader(type: number, flags: number, timestampUs: number, p
   return header;
 }
 
-export function encodePacket(packet: Packet): Uint8Array {
-  const header = encodeHeader(packet.type, packet.flags, packet.timestampUs, packet.payload.byteLength);
+export function encodePacket(packet: Packet, version = COMPAT_PROTOCOL_VERSION): Uint8Array {
+  const header = encodeHeader(packet.type, packet.flags, packet.timestampUs, packet.payload.byteLength, version);
   return concatBytes(header, packet.payload);
 }
 
@@ -79,7 +117,7 @@ export function parsePackets(input: Uint8Array): { packets: ParsedPacket[]; rema
     if (view.getUint32(0, false) !== MAGIC) throw new Error("Invalid LanCast packet signature");
     const version = view.getUint8(4);
     if (version === LEGACY_PROTOCOL_VERSION) throw new Error("This TV runs an older LanCast TV app (protocol 1). Update LanCast TV to 1.1.0 or newer.");
-    if (version !== PROTOCOL_VERSION) throw new Error("Unsupported LanCast protocol version");
+    if (!isSupportedProtocolVersion(version)) throw new Error("Unsupported LanCast protocol version");
     const type = view.getUint8(5);
     const flags = view.getUint16(6, false);
     const timestampValue = view.getBigUint64(8, false);
@@ -89,6 +127,7 @@ export function parsePackets(input: Uint8Array): { packets: ParsedPacket[]; rema
     if (input.byteLength - offset - HEADER_SIZE < length) break;
     const start = offset + HEADER_SIZE;
     packets.push({
+      version,
       type,
       flags,
       timestampUs: Number(timestampValue),

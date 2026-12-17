@@ -1,0 +1,14 @@
+{
+  "name": "lancast-workspace",
+  "private": true,
+  "version": "2.0.0",
+  "workspaces": [
+    "windows-sender"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=lancast-windows",
+    "build": "npm run build --workspace=lancast-windows",
+    "lint": "npm run lint --workspace=lancast-windows",
+    "test": "npm run test --workspace=lancast-windows"
+  }
+}

@@ -209,8 +209,13 @@ export async function startCapture(
 ): Promise<CaptureSession> {
   const maxHeight = settings.resolution;
   let patternHandle: TestPatternHandle | null = null;
-  const stream = sourceId === TEST_PATTERN_SOURCE_ID
-    ? (patternHandle = createTestPatternStream(Math.round(maxHeight * 16 / 9), maxHeight, settings.fps, settings.systemAudio)).stream
+  const isWebPreview = Boolean(sourceId?.startsWith("web-preview:"));
+  const usePreviewStream = sourceId === TEST_PATTERN_SOURCE_ID || isWebPreview;
+  const previewW = isWebPreview ? 640 : Math.round(maxHeight * 16 / 9);
+  const previewH = isWebPreview ? 360 : maxHeight;
+  const previewFps = isWebPreview ? Math.min(15, settings.fps) : settings.fps;
+  const stream = usePreviewStream
+    ? (patternHandle = createTestPatternStream(previewW, previewH, previewFps, settings.systemAudio)).stream
     : await navigator.mediaDevices.getDisplayMedia({
       video: {
         frameRate: { ideal: settings.fps, max: settings.fps },
@@ -365,7 +370,7 @@ export async function startCapture(
   let selectedCodec: VideoCodecName = "h264";
   search: for (const codec of codecCandidates(settings.codec, receiverCodecs)) {
     const accelerations = codec === "h264" ? (["prefer-hardware", "prefer-software"] as const) : (["prefer-hardware"] as const);
-    for (const codecStr of codecStrings(codec, settings.resolution, settings.fps)) {
+    for (const codecStr of codecStrings(codec, settings.resolution, settings.fps, settings.hdrMode ?? "sdr")) {
       const baseConfig: Omit<EncoderConfigLike, "hardwareAcceleration"> = {
         codec: codecStr,
         width: frameWidth,
@@ -883,9 +888,13 @@ export async function startCapture(
     width: frameWidth,
     height: frameHeight,
     videoCodec: selectedCodec,
+    hdrMode: settings.hdrMode ?? "sdr",
     audioCodec: audioAvailable ? selectedAudioCodec : "pcm_s16le",
     audioSampleRate: AUDIO_SAMPLE_RATE,
-    audioChannels: AUDIO_CHANNELS,
+    audioChannels: settings.audioChannels ?? AUDIO_CHANNELS,
+    audioRouting: settings.audioRouting ?? (settings.systemAudio ? "system" : "off"),
+    transport: settings.transport ?? "auto",
+    captureEngine: settings.captureEngine ?? "auto",
     fps: settings.fps,
     bitrateMbps: Math.min(100, Math.max(2, Math.round(activeConfig.bitrate / 100_000) / 10)),
     systemAudio: audioAvailable,

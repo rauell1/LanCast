@@ -1,15 +1,34 @@
-interface Props { onOpenSettings: () => void }
+interface Props {
+  open: boolean;
+  onClose: () => void;
+  onOpenSettings: () => void;
+}
 
-export function DrmTroubleshooter({ onOpenSettings }: Props) {
+export function DrmTroubleshooter({ open, onClose, onOpenSettings }: Props) {
+  if (!open) return null;
   return (
-    <section className="drm-card">
-      <div className="drm-icon">!</div>
-      <div className="drm-content">
-        <div className="drm-title-row"><div><span className="eyebrow">TROUBLESHOOTING</span><h3>Seeing a black video?</h3></div><span className="drm-badge">Protected playback</span></div>
-        <p>Some streaming services protect video with DRM or HDCP. Windows may provide a black frame even when the rest of the desktop is visible. LanCast cannot bypass those protections.</p>
-        <div className="drm-actions"><span>For unprotected content, check your graphics/capture settings. For HDMI-connected displays, use Windows projection.</span><button onClick={onOpenSettings}>Open display settings</button></div>
-        <small>For non-protected browser content, Chrome/Edge: Settings → System and performance → “Use graphics acceleration when available” → toggle and relaunch. This can help some driver/capture issues; it does not bypass DRM and may not help protected playback.</small>
+    <section className="drm-drawer panel" role="region" aria-label="Black video and DRM troubleshooting">
+      <div className="drm-header">
+        <div>
+          <span className="section-kicker">Troubleshooting · Protected playback</span>
+          <h3>Seeing a black video?</h3>
+        </div>
+        <button className="button button-quiet small-button" onClick={onClose} aria-label="Close troubleshooting help">
+          Close
+        </button>
+      </div>
+      <p className="drm-body">
+        Some streaming services protect video with DRM or HDCP. Windows may provide a black frame even when the rest of the desktop is visible. LanCast cannot bypass content protection.
+      </p>
+      <div className="drm-footer-row">
+        <span className="muted-copy">
+          For unprotected browser content, try toggling “Use graphics acceleration when available” in Chrome/Edge settings. For HDMI-connected displays, use Windows projection.
+        </span>
+        <button className="button button-secondary small-button" onClick={onOpenSettings}>
+          Open display settings
+        </button>
       </div>
     </section>
   );
 }
+

@@ -44,6 +44,7 @@ class HardwareVideoDecoder(
     @Volatile private var width = 0
     @Volatile private var height = 0
     @Volatile private var streamFps = 60
+    @Volatile private var hdr10Enabled = false
     @Volatile private var waitingForKeyFrame = true
     @Volatile private var mimeType = MediaFormat.MIMETYPE_VIDEO_AVC
     @Volatile private var lastKeyFrameRequestMs = 0L
@@ -94,7 +95,7 @@ class HardwareVideoDecoder(
         }
     }
 
-    fun configure(videoWidth: Int, videoHeight: Int, codec: String = "h264", fps: Int = 60) {
+    fun configure(videoWidth: Int, videoHeight: Int, codec: String = "h264", fps: Int = 60, hdr10: Boolean = false) {
         if (videoWidth !in 64..4096 || videoHeight !in 64..4096) {
             onError("The sender selected an unsupported video size")
             return
@@ -107,7 +108,7 @@ class HardwareVideoDecoder(
         synchronized(lock) {
             streamFps = fps.coerceIn(15, 120)
             applySurfaceFrameRate(surface, streamFps)
-            if (width == videoWidth && height == videoHeight && mimeType == mime && running.get()) {
+            if (width == videoWidth && height == videoHeight && mimeType == mime && hdr10Enabled == hdr10 && running.get()) {
                 waitingForKeyFrame = true
                 return
             }
@@ -115,6 +116,7 @@ class HardwareVideoDecoder(
             width = videoWidth
             height = videoHeight
             mimeType = mime
+            hdr10Enabled = hdr10
             waitingForKeyFrame = true
             startLocked()
         }
@@ -301,10 +303,16 @@ class HardwareVideoDecoder(
             format.setInteger(MediaFormat.KEY_PRIORITY, 0)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            // Standard desktop sRGB / BT.709 signaling for accurate color reproduction.
-            format.setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)
-            format.setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
-            format.setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
+            if (hdr10Enabled) {
+                format.setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT2020)
+                format.setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_ST2084)
+                format.setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
+            } else {
+                // Standard desktop sRGB / BT.709 signaling for accurate color reproduction.
+                format.setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)
+                format.setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
+                format.setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
+            }
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val supportsLowLatency = try {

@@ -40,3 +40,9 @@ gradle-wrapper.jar
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Local tooling and preview artifacts
+.aistudio/
+.playwright-cli/
+bun.lock
+

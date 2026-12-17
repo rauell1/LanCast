@@ -1,0 +1,5 @@
+{
+  "name": "LanCast",
+  "description": "Free local screen and Hi-Fi audio casting sender for Android TV over Wi-Fi, Ethernet, or USB.",
+  "requestFramePermissions": []
+}

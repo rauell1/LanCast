@@ -51,22 +51,30 @@ class AudioStreamPlayer {
      */
     fun masterClockOffsetNs(): Long = hardwareLatencyNs - syncOffsetUs * 1_000L
 
+    @Volatile private var activeChannels = 2
+
     @Synchronized
-    fun start(codec: String = CODEC_PCM, lowLatency: Boolean = false) {
+    fun start(codec: String = CODEC_PCM, lowLatency: Boolean = false, channels: Int = 2) {
         val targetCodec = when {
             codec == CODEC_OPUS -> CODEC_OPUS
             codec == CODEC_PCM24 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> CODEC_PCM24
             else -> CODEC_PCM
         }
-        if (running.get() && activeCodec == targetCodec) return
+        val targetChannels = when (channels) {
+            8 -> 8
+            6 -> 6
+            else -> 2
+        }
+        if (running.get() && activeCodec == targetCodec && activeChannels == targetChannels) return
         if (running.get()) stop()
 
-        val audioTrack = createAudioTrack(lowLatency, targetCodec == CODEC_PCM24)
+        val audioTrack = createAudioTrack(lowLatency, targetCodec == CODEC_PCM24, targetChannels)
         if (audioTrack.state != AudioTrack.STATE_INITIALIZED) {
             audioTrack.release()
             throw IllegalStateException("Android could not initialize audio output")
         }
         activeCodec = targetCodec
+        activeChannels = targetChannels
         track = audioTrack
         queue.clear()
         nextTimestampUs = 0L
@@ -86,8 +94,10 @@ class AudioStreamPlayer {
 
     fun enqueue(data: ByteArray, timestampUs: Long) {
         if (!running.get() || data.isEmpty()) return
-        if (activeCodec == CODEC_PCM && data.size % BYTES_PER_SAMPLE_FRAME != 0) return
-        if (activeCodec == CODEC_PCM24 && data.size % BYTES_PER_SAMPLE_FRAME_24 != 0) return
+        val frameStride16 = activeChannels * 2
+        val frameStride24 = activeChannels * 3
+        if (activeCodec == CODEC_PCM && data.size % frameStride16 != 0) return
+        if (activeCodec == CODEC_PCM24 && data.size % frameStride24 != 0) return
         // Avoid extra copyOf(); caller already allocates a unique decrypted ByteArray per packet.
         val chunk = AudioChunk(data, timestampUs.coerceAtLeast(0L))
         if (!queue.offer(chunk)) {
@@ -120,15 +130,22 @@ class AudioStreamPlayer {
         track = null
     }
 
-    private fun createAudioTrack(lowLatency: Boolean, pcm24: Boolean): AudioTrack {
+    private fun channelMaskFor(channels: Int): Int = when {
+        channels == 8 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M -> AudioFormat.CHANNEL_OUT_7POINT1_SURROUND
+        channels == 6 -> AudioFormat.CHANNEL_OUT_5POINT1
+        else -> AudioFormat.CHANNEL_OUT_STEREO
+    }
+
+    private fun createAudioTrack(lowLatency: Boolean, pcm24: Boolean, channels: Int): AudioTrack {
         val encoding = if (pcm24 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             AudioFormat.ENCODING_PCM_24BIT_PACKED
         } else {
             AudioFormat.ENCODING_PCM_16BIT
         }
+        val channelMask = channelMaskFor(channels)
         val minBuffer = AudioTrack.getMinBufferSize(
             SAMPLE_RATE,
-            AudioFormat.CHANNEL_OUT_STEREO,
+            channelMask,
             encoding
         ).coerceAtLeast(SAMPLE_RATE / 4)
         val bufferSize = if (lowLatency) minBuffer * 2 else minBuffer * 3
@@ -139,7 +156,7 @@ class AudioStreamPlayer {
                 .build()
             val format = AudioFormat.Builder()
                 .setSampleRate(SAMPLE_RATE)
-                .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+                .setChannelMask(channelMask)
                 .setEncoding(encoding)
                 .build()
             val builder = AudioTrack.Builder()
@@ -156,7 +173,7 @@ class AudioStreamPlayer {
         return AudioTrack(
             AudioManager.STREAM_MUSIC,
             SAMPLE_RATE,
-            AudioFormat.CHANNEL_OUT_STEREO,
+            channelMask,
             AudioFormat.ENCODING_PCM_16BIT,
             bufferSize,
             AudioTrack.MODE_STREAM

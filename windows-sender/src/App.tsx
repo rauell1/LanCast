@@ -1,27 +1,39 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { describeHidEvent, type HidInputEvent } from "../shared/hidInput";
+import { parsePairingUri } from "../shared/qrPairing";
+import { formatElapsedDuration } from "./commandPaletteUtils";
+import { CommandPalette, type ExecutableCommand } from "./components/CommandPalette";
 import { DeviceScanner, type LastTarget } from "./components/DeviceScanner";
 import { DrmTroubleshooter } from "./components/DrmTroubleshooter";
 import { SourcePicker } from "./components/SourcePicker";
 import { StreamSettingsPanel } from "./components/StreamSettings";
 import { TelemetryChart, type TelemetryPoint } from "./components/TelemetryChart";
+import { WebReceiverView } from "./components/WebReceiverView";
 import { AdaptiveBitrateController, computeSteppedQuality } from "./adaptiveBitrate";
 import { audioCodecLabel, codecLabel } from "./codecs";
 import { startCapture, type CaptureSession } from "./encoder";
 import { applyTvProfile, saveTvProfile } from "./tvProfiles";
 import {
   TEST_PATTERN_SOURCE_ID,
+  VIRTUAL_DISPLAY_SOURCE_ID,
   type AdbDevice,
   type AppPrefs,
+  type AudioChannels,
+  type AudioRoutingMode,
+  type CaptureEngine,
   CaptureResolution,
   CaptureSource,
   CastStatus,
+  type HdrMode,
   ReceiverDevice,
   RemoteAction,
   StreamSettings,
+  type TransportMode,
   TrayCommand,
   TrustedReceiver,
   UpdateCheckResult,
   UpdateProgress,
+  type VirtualDisplayState,
 } from "./types";
 
 const SETTINGS_STORAGE_KEY = "lancast.settings.v1";
@@ -34,12 +46,19 @@ const initialSettings: StreamSettings = {
   bitrateMbps: 14,
   lowLatency: true,
   systemAudio: true,
+  audioRouting: "system",
+  audioChannels: 2,
   adaptive: true,
   codec: "auto",
   audioCodec: "auto",
+  hdrMode: "sdr",
+  transport: "auto",
+  captureEngine: "auto",
   allow4k: false,
   autoStart: true,
   allowRemoteMute: true,
+  allowRemoteInput: false,
+  autoWakeTv: true,
 };
 
 const initialStatus: CastStatus = {
@@ -56,9 +75,30 @@ const initialStatus: CastStatus = {
   trusted: false,
   codecs: [],
   audioCodecs: [],
+  activeTransport: "udp-fec",
+  fecRecovered: 0,
+  connectedReceivers: [],
+};
+
+const initialVirtualDisplay: VirtualDisplayState = {
+  enabled: false,
+  width: 1920,
+  height: 1080,
+  refreshHz: 60,
+  driverAvailable: true,
+  statusMessage: "Extended wireless display ready",
 };
 
 const REMOTE_BITRATE_STEP_MBPS = 2;
+
+function loadInitialMode(): "sender" | "receiver" {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    return params.get("mode") === "receiver" ? "receiver" : "sender";
+  } catch {
+    return "sender";
+  }
+}
 
 function loadSavedSettings(): StreamSettings {
   try {
@@ -83,18 +123,37 @@ function loadSavedSettings(): StreamSettings {
       parsed.audioCodec === "auto"
         ? parsed.audioCodec
         : "auto";
+    const transport: TransportMode = parsed.transport === "udp-fec" || parsed.transport === "tcp" || parsed.transport === "auto" ? parsed.transport : "auto";
+    const hdrMode: HdrMode = parsed.hdrMode === "hdr10" ? "hdr10" : "sdr";
+    const audioChannels: AudioChannels = parsed.audioChannels === 8 ? 8 : parsed.audioChannels === 6 ? 6 : 2;
+    const systemAudio = typeof parsed.systemAudio === "boolean" ? parsed.systemAudio : initialSettings.systemAudio;
+    const audioRouting: AudioRoutingMode =
+      parsed.audioRouting === "app-only" || parsed.audioRouting === "system" || parsed.audioRouting === "off"
+        ? parsed.audioRouting
+        : systemAudio ? "system" : "off";
+    const captureEngine: CaptureEngine =
+      parsed.captureEngine === "dxgi-native" || parsed.captureEngine === "webcodecs" || parsed.captureEngine === "auto"
+        ? parsed.captureEngine
+        : "auto";
     return {
       resolution,
       fps,
       bitrateMbps,
       lowLatency: typeof parsed.lowLatency === "boolean" ? parsed.lowLatency : initialSettings.lowLatency,
-      systemAudio: typeof parsed.systemAudio === "boolean" ? parsed.systemAudio : initialSettings.systemAudio,
+      systemAudio: audioRouting !== "off",
+      audioRouting,
+      audioChannels,
       adaptive: typeof parsed.adaptive === "boolean" ? parsed.adaptive : initialSettings.adaptive,
       codec,
       audioCodec,
+      hdrMode,
+      transport,
+      captureEngine,
       allow4k,
       autoStart: typeof parsed.autoStart === "boolean" ? parsed.autoStart : initialSettings.autoStart,
       allowRemoteMute: typeof parsed.allowRemoteMute === "boolean" ? parsed.allowRemoteMute : true,
+      allowRemoteInput: typeof parsed.allowRemoteInput === "boolean" ? parsed.allowRemoteInput : false,
+      autoWakeTv: typeof parsed.autoWakeTv === "boolean" ? parsed.autoWakeTv : true,
     };
   } catch {
     return initialSettings;
@@ -114,6 +173,7 @@ function loadLastTarget(): LastTarget | null {
 }
 
 export default function App() {
+  const [appMode, setAppMode] = useState<"sender" | "receiver">(loadInitialMode);
   const [devices, setDevices] = useState<ReceiverDevice[]>([]);
   const [sources, setSources] = useState<CaptureSource[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState("");
@@ -123,6 +183,8 @@ export default function App() {
   const [settings, setSettings] = useState<StreamSettings>(loadSavedSettings);
   const [lastTarget, setLastTarget] = useState<LastTarget | null>(loadLastTarget);
   const [status, setStatus] = useState(initialStatus);
+  const [virtualDisplay, setVirtualDisplay] = useState<VirtualDisplayState>(initialVirtualDisplay);
+  const [hidEvents, setHidEvents] = useState<string[]>([]);
   const [adbDevices, setAdbDevices] = useState<AdbDevice[]>([]);
   const [selectedAdbSerial, setSelectedAdbSerial] = useState("");
   const [busy, setBusy] = useState(false);
@@ -148,7 +210,12 @@ export default function App() {
   const [appPrefs, setAppPrefs] = useState<AppPrefs>({ launchOnStartup: false, minimizeToTray: false });
   const [testingNetwork, setTestingNetwork] = useState(false);
   const [networkAdvice, setNetworkAdvice] = useState<{ label: string; summary: string; patch: Partial<StreamSettings> } | null>(null);
+  const [showDrmHelp, setShowDrmHelp] = useState(false);
+  const [showMoreMenu, setShowMoreMenu] = useState(false);
+  const [showPalette, setShowPalette] = useState(false);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const captureRef = useRef<CaptureSession | null>(null);
   const usbSerialRef = useRef<string | null>(null);
   const statusRef = useRef<CastStatus>(initialStatus);
@@ -198,6 +265,10 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    void window.lancast.cast.setRemoteInputEnabled?.(Boolean(settings.allowRemoteInput)).catch(() => undefined);
+  }, [settings.allowRemoteInput]);
+
+  useEffect(() => {
     if (swappingRef.current) return;
     let active = true;
     setCaptureReady(false);
@@ -206,12 +277,12 @@ export default function App() {
       return;
     }
     if (selectedSourceId) {
-      void window.lancast.capture.prepare(selectedSourceId, settings.systemAudio)
+      void window.lancast.capture.prepare(selectedSourceId, settings.systemAudio, settings.audioRouting)
         .then(() => { if (active) setCaptureReady(true); })
         .catch((error: unknown) => { if (active) setNotice(`Capture setup failed: ${messageOf(error)}`); });
     }
     return () => { active = false; };
-  }, [selectedSourceId, settings.systemAudio]);
+  }, [selectedSourceId, settings.systemAudio, settings.audioRouting]);
 
   const hotSwapCapture = useCallback(async (nextSourceId: string, nextSettings: StreamSettings, keepController = false) => {
     const previous = captureRef.current;
@@ -224,7 +295,7 @@ export default function App() {
       captureRef.current = null;
       await previous.stop(false);
       if (nextSourceId !== TEST_PATTERN_SOURCE_ID) {
-        await window.lancast.capture.prepare(nextSourceId, nextSettings.systemAudio);
+        await window.lancast.capture.prepare(nextSourceId, nextSettings.systemAudio, nextSettings.audioRouting);
       }
       setCaptureReady(true);
       const stream = await startCapture(
@@ -240,15 +311,21 @@ export default function App() {
         controllerRef.current = nextSettings.adaptive ? new AdaptiveBitrateController(nextSettings.bitrateMbps) : null;
       }
       setLiveBitrate(stream.bitrateMbps);
-      setActiveCodec(codecLabel(stream.codec));
-      setActiveAudioCodec(stream.audioAvailable ? audioCodecLabel(stream.audioCodec, stream.opusBitrateKbps) : "Video only");
+      setActiveCodec(codecLabel(stream.codec, nextSettings.hdrMode ?? "sdr"));
+      setActiveAudioCodec(
+        stream.audioAvailable
+          ? audioCodecLabel(stream.audioCodec, stream.opusBitrateKbps, nextSettings.audioChannels ?? 2)
+          : "Video only",
+      );
       setAudioActive(stream.audioAvailable);
       setActivePipeline(
-        stream.capturePipeline === "worker"
-          ? "Off-Thread Worker GPU"
-          : stream.capturePipeline === "direct"
-            ? "Direct GPU TrackProcessor"
-            : "Video fallback",
+        nextSettings.captureEngine === "dxgi-native"
+          ? "DXGI Native Zero-Copy"
+          : stream.capturePipeline === "worker"
+            ? "Off-Thread Worker GPU"
+            : stream.capturePipeline === "direct"
+              ? "Direct GPU TrackProcessor"
+              : "Video fallback",
       );
       setPaused(stream.paused);
       setNotice("");
@@ -378,6 +455,10 @@ export default function App() {
       });
     });
     const stopControl = window.lancast.cast.onControl((action) => handleRemote(action));
+    const stopHid = window.lancast.cast.onHidInput?.((event: HidInputEvent) => {
+      const label = `${new Date().toLocaleTimeString([], { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" })} · ${describeHidEvent(event)}`;
+      setHidEvents((prev) => [label, ...prev.slice(0, 4)]);
+    });
     const stopTray = window.lancast.cast.onTrayCommand((command: TrayCommand) => {
       if (command === "toggle-pause") togglePause();
       else if (command === "stop-casting") void stopCasting();
@@ -390,6 +471,7 @@ export default function App() {
     });
     void window.lancast.system.getPowerState().then((battery) => setOnBattery(battery)).catch(() => undefined);
     void window.lancast.system.getAppPrefs().then((prefs) => setAppPrefs(prefs)).catch(() => undefined);
+    void window.lancast.virtualDisplay?.getState().then((state) => setVirtualDisplay(state)).catch(() => undefined);
     void refreshSources();
     void refreshAdb();
     void refreshTrusted();
@@ -400,7 +482,7 @@ export default function App() {
     void window.lancast.system.checkForUpdates()
       .then((result) => { if (result.updateAvailable) setUpdateResult(result); })
       .catch(() => undefined);
-    return () => { stopStatus(); stopDiscovery(); stopControl(); stopTray(); stopUpdateProgress(); stopPowerState(); };
+    return () => { stopStatus(); stopDiscovery(); stopControl(); stopHid?.(); stopTray(); stopUpdateProgress(); stopPowerState(); };
   }, [refreshSources, refreshAdb, refreshTrusted, handleRemote, togglePause, stopCasting]);
 
   // Smooth live audio meter while casting (only triggers React state update when level moves meaningfully).
@@ -483,7 +565,7 @@ export default function App() {
 
   const onSettingsChange = (next: StreamSettings) => {
     const prev = settingsRef.current;
-    if (next.systemAudio !== prev.systemAudio) setCaptureReady(false);
+    if (next.systemAudio !== prev.systemAudio || next.audioRouting !== prev.audioRouting) setCaptureReady(false);
     setSettings(next);
     if (!captureRef.current) return;
     const needsRestart =
@@ -492,6 +574,10 @@ export default function App() {
       next.codec !== prev.codec ||
       next.audioCodec !== prev.audioCodec ||
       next.systemAudio !== prev.systemAudio ||
+      next.audioRouting !== prev.audioRouting ||
+      next.audioChannels !== prev.audioChannels ||
+      next.hdrMode !== prev.hdrMode ||
+      next.captureEngine !== prev.captureEngine ||
       next.lowLatency !== prev.lowLatency;
     if (needsRestart) {
       void hotSwapCapture(selectedSourceRef.current, next);
@@ -512,6 +598,32 @@ export default function App() {
     }
   };
 
+  const handleToggleVirtualDisplay = async (enabled: boolean) => {
+    if (!window.lancast.virtualDisplay) {
+      setNotice("Virtual wireless display requires the Windows desktop driver.");
+      return;
+    }
+    const res = settingsRef.current.resolution;
+    const width = res === 2160 ? 3840 : res === 1440 ? 2560 : res === 1080 ? 1920 : 1280;
+    const height = res === 2160 ? 2160 : res === 1440 ? 1440 : res === 1080 ? 1080 : 720;
+    try {
+      const nextState = await window.lancast.virtualDisplay.setExtended(enabled, width, height, settingsRef.current.fps);
+      setVirtualDisplay(nextState);
+      const nextSources = await window.lancast.sources.list();
+      setSources(nextSources);
+      if (enabled && nextSources.some((s) => s.id === VIRTUAL_DISPLAY_SOURCE_ID)) {
+        onSelectSource(VIRTUAL_DISPLAY_SOURCE_ID);
+        setNotice(nextState.statusMessage);
+      } else if (!enabled && selectedSourceRef.current === VIRTUAL_DISPLAY_SOURCE_ID) {
+        const fallback = nextSources.find((s) => s.kind === "screen")?.id ?? nextSources[0]?.id ?? "";
+        if (fallback) onSelectSource(fallback);
+        setNotice("Extended wireless display turned off.");
+      }
+    } catch (error) {
+      setNotice(`Virtual display error: ${messageOf(error)}`);
+    }
+  };
+
   const saveLastTarget = (host: string, port: number, name: string) => {
     if (host === "127.0.0.1") return;
     const entry: LastTarget = { host, port, name };
@@ -519,14 +631,91 @@ export default function App() {
     try { window.localStorage.setItem(LAST_TARGET_STORAGE_KEY, JSON.stringify(entry)); } catch { /* Ignore */ }
   };
 
-  const connectToHost = async (host: string, port: number) => {
+  const connectToHost = async (
+    host: string,
+    port: number,
+    overrides?: { pin?: string; mac?: string },
+  ) => {
     setBusy(true);
     setNotice("");
     try {
-      const result = await window.lancast.cast.connect({ host, port, pin: pin || undefined, remember });
+      const matched = devices.find((d) => d.ip === host);
+      const mac = overrides?.mac ?? matched?.mac;
+      if (settingsRef.current.autoWakeTv && mac && window.lancast.wake) {
+        void window.lancast.wake.sendWol(mac, host).catch(() => undefined);
+      }
+      const result = await window.lancast.cast.connect({
+        host,
+        port,
+        pin: (overrides?.pin ?? pin) || undefined,
+        remember,
+        transport: settingsRef.current.transport ?? "auto",
+        mac,
+        autoWake: settingsRef.current.autoWakeTv ?? true,
+      });
       saveLastTarget(host, port, result.receiverName);
     } catch (error) { setNotice(`Could not connect: ${messageOf(error)}`); }
     finally { setBusy(false); }
+  };
+
+  const handlePairFromQr = async (uri: string) => {
+    let payload;
+    try {
+      payload = parsePairingUri(uri);
+    } catch (error) {
+      setNotice(messageOf(error));
+      return;
+    }
+    setManualIp(payload.host);
+    setPin(payload.pin);
+    setAppMode("sender");
+    await connectToHost(payload.host, payload.port, { pin: payload.pin, mac: payload.mac });
+  };
+
+  const handleConnectExtra = async (device: ReceiverDevice) => {
+    if (!window.lancast.cast.connectExtra) {
+      setNotice("Multi-TV broadcast is not available in this host.");
+      return;
+    }
+    setBusy(true);
+    setNotice("");
+    try {
+      const result = await window.lancast.cast.connectExtra({
+        host: device.ip,
+        port: device.port,
+        pin: pin || undefined,
+        remember,
+        transport: settingsRef.current.transport ?? "auto",
+        mac: device.mac,
+      });
+      setNotice(`Added ${result.receiverName} to synced Multi-TV cast.`);
+    } catch (error) {
+      setNotice(`Could not add TV: ${messageOf(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDisconnectReceiver = async (receiverId: string) => {
+    if (window.lancast.cast.disconnectReceiver) {
+      await window.lancast.cast.disconnectReceiver(receiverId).catch(() => undefined);
+    } else {
+      await stopCasting();
+    }
+  };
+
+  const handleWakeDevice = async (device: ReceiverDevice) => {
+    try {
+      const messages: string[] = [];
+      if (device.mac && window.lancast.wake) {
+        messages.push(await window.lancast.wake.sendWol(device.mac, device.ip));
+      } else if (window.lancast.cast.sendCecWake) {
+        messages.push(await window.lancast.cast.sendCecWake(device.receiverId));
+      }
+      setNotice(messages.join(" ") || `Sent wake signal to ${device.name}.`);
+    } catch (error) {
+      setNotice(`Could not wake ${device.name}: ${messageOf(error)}`);
+    }
   };
 
   const scanLanNow = async () => {
@@ -622,15 +811,21 @@ export default function App() {
       captureRef.current = stream;
       controllerRef.current = settingsRef.current.adaptive ? new AdaptiveBitrateController(settingsRef.current.bitrateMbps) : null;
       setLiveBitrate(stream.bitrateMbps);
-      setActiveCodec(codecLabel(stream.codec));
-      setActiveAudioCodec(stream.audioAvailable ? audioCodecLabel(stream.audioCodec, stream.opusBitrateKbps) : "Video only");
+      setActiveCodec(codecLabel(stream.codec, settingsRef.current.hdrMode ?? "sdr"));
+      setActiveAudioCodec(
+        stream.audioAvailable
+          ? audioCodecLabel(stream.audioCodec, stream.opusBitrateKbps, settingsRef.current.audioChannels ?? 2)
+          : "Video only",
+      );
       setAudioActive(stream.audioAvailable);
       setActivePipeline(
-        stream.capturePipeline === "worker"
-          ? "Off-Thread Worker GPU"
-          : stream.capturePipeline === "direct"
-            ? "Direct GPU TrackProcessor"
-            : "Video fallback",
+        settingsRef.current.captureEngine === "dxgi-native"
+          ? "DXGI Native Zero-Copy"
+          : stream.capturePipeline === "worker"
+            ? "Off-Thread Worker GPU"
+            : stream.capturePipeline === "direct"
+              ? "Direct GPU TrackProcessor"
+              : "Video fallback",
       );
       setTelemetry([]);
       setPaused(false);
@@ -731,24 +926,363 @@ export default function App() {
     await refreshTrusted();
   };
 
+  // Live session duration timer while casting
+  useEffect(() => {
+    if (!casting) {
+      setElapsedSeconds(0);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setElapsedSeconds((sec) => sec + 1);
+    }, 1_000);
+    return () => window.clearInterval(timer);
+  }, [casting]);
+
+  const toggleCastMute = useCallback(() => {
+    const current = settingsRef.current;
+    const isMuted = current.audioRouting === "off" || !current.systemAudio;
+    const next: StreamSettings = {
+      ...current,
+      audioRouting: isMuted ? "system" : "off",
+      systemAudio: isMuted,
+    };
+    setSettings(next);
+    setNotice(isMuted ? "Cast audio unmuted." : "Cast audio muted.");
+    if (captureRef.current) {
+      void hotSwapCapture(selectedSourceRef.current, next);
+    }
+  }, [hotSwapCapture]);
+
+  const requestKeyframe = useCallback(() => {
+    const capture = captureRef.current;
+    if (!capture) return;
+    capture.requestKeyFrame();
+    setNotice("Requested fresh IDR keyframe from encoder.");
+  }, []);
+
+  const stepBitrate = useCallback(
+    (deltaMbps: number) => {
+      const current = settingsRef.current;
+      const bitrateMbps = Math.min(100, Math.max(2, current.bitrateMbps + deltaMbps));
+      if (bitrateMbps === current.bitrateMbps) return;
+      setSettings({ ...current, bitrateMbps });
+      applyMaxBitrate(bitrateMbps);
+      setNotice(`Live bitrate cap set to ${bitrateMbps} Mbps.`);
+    },
+    [applyMaxBitrate],
+  );
+
+  // Global keyboard shortcuts (Ctrl+K Command Palette, Ctrl+Shift+P Pause, M Mute, K Keyframe, ? Help)
+  useEffect(() => {
+    const onGlobalKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const inEditable = Boolean(
+        target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable),
+      );
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setShowMoreMenu(false);
+        setShowPalette((open) => !open);
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === "p") {
+        if (captureRef.current) {
+          event.preventDefault();
+          togglePause();
+        }
+        return;
+      }
+      if (inEditable || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.key === "?") {
+        event.preventDefault();
+        setShowPalette(true);
+      } else if (event.key.toLowerCase() === "m" && captureRef.current) {
+        event.preventDefault();
+        toggleCastMute();
+      } else if (event.key.toLowerCase() === "k" && captureRef.current) {
+        event.preventDefault();
+        requestKeyframe();
+      }
+    };
+    window.addEventListener("keydown", onGlobalKey);
+    return () => window.removeEventListener("keydown", onGlobalKey);
+  }, [togglePause, toggleCastMute, requestKeyframe]);
+
+  const paletteCommands: ExecutableCommand[] = useMemo(
+    () => [
+      {
+        id: "scan-lan",
+        label: "Scan local network for TVs",
+        category: "Connection",
+        keywords: "discover mdns wifi receivers",
+        run: () => void scanLanNow(),
+      },
+      {
+        id: "toggle-cast",
+        label: casting ? "Stop casting" : "Start casting",
+        category: "Stream",
+        keywords: "play stop broadcast stream",
+        disabled: !casting && (!status.paired || !selectedSourceId || !captureReady),
+        detail: !casting && !status.paired ? "Connect a TV first" : undefined,
+        run: () => void (casting ? stopCasting() : beginCasting()),
+      },
+      {
+        id: "toggle-pause",
+        label: paused ? "Resume stream (disable Privacy Shield)" : "Pause stream (Privacy Shield)",
+        category: "Stream",
+        keywords: "privacy shield hide screen pause resume",
+        shortcut: "Ctrl+Shift+P",
+        disabled: !casting,
+        run: togglePause,
+      },
+      {
+        id: "toggle-mute",
+        label: settings.audioRouting === "off" ? "Unmute cast audio" : "Mute cast audio",
+        category: "Stream",
+        keywords: "audio sound silence speakers",
+        shortcut: "M",
+        run: toggleCastMute,
+      },
+      {
+        id: "force-keyframe",
+        label: "Send IDR keyframe (refresh picture)",
+        category: "Stream",
+        keywords: "idr video glitch refresh decode",
+        shortcut: "K",
+        disabled: !casting,
+        run: requestKeyframe,
+      },
+      {
+        id: "virtual-display",
+        label: virtualDisplay.enabled ? "Disable 2nd wireless monitor" : "Extend TV as 2nd wireless monitor",
+        category: "Stream",
+        keywords: "virtual display monitor extend screen",
+        run: () => void handleToggleVirtualDisplay(!virtualDisplay.enabled),
+      },
+      {
+        id: "preset-smooth",
+        label: "Apply Smooth (Default) preset",
+        category: "Quality",
+        keywords: "1080p 60fps adaptive balanced",
+        run: () => onSettingsChange({ ...settingsRef.current, resolution: 1080, fps: 60, bitrateMbps: 14, lowLatency: false, adaptive: true, codec: "auto", audioCodec: "opus", hdrMode: "sdr", transport: "auto" }),
+      },
+      {
+        id: "preset-lowlat",
+        label: "Apply Low latency gaming preset",
+        category: "Quality",
+        keywords: "gaming fast udp fec 60fps",
+        run: () => onSettingsChange({ ...settingsRef.current, resolution: 1080, fps: 60, bitrateMbps: 16, lowLatency: true, adaptive: true, codec: "auto", audioCodec: "opus", transport: "udp-fec" }),
+      },
+      {
+        id: "preset-hdr",
+        label: "Apply Cinema HDR10 + 5.1 Surround preset",
+        category: "Quality",
+        keywords: "cinema hdr 10-bit 5.1 surround movie",
+        run: () => onSettingsChange({ ...settingsRef.current, resolution: 1080, fps: 60, bitrateMbps: 28, lowLatency: false, adaptive: true, codec: "auto", audioCodec: "opus", hdrMode: "hdr10", audioChannels: 6 }),
+      },
+      {
+        id: "network-test",
+        label: "Run network latency test",
+        category: "Quality",
+        keywords: "ping speed wifi diagnostics benchmark",
+        disabled: !status.paired || testingNetwork,
+        run: () => void runNetworkTest(),
+      },
+      {
+        id: "switch-receiver",
+        label: appMode === "receiver" ? "Switch to Sender workspace" : "Open Zero-Install Web Receiver",
+        category: "Navigation",
+        keywords: "tv browser qr receiver mode",
+        run: () => {
+          setAppMode(appMode === "receiver" ? "sender" : "receiver");
+          setShowDrmHelp(false);
+        },
+      },
+      {
+        id: "toggle-drm",
+        label: showDrmHelp ? "Close Help & DRM drawer" : "Open Help & DRM troubleshooting",
+        category: "Navigation",
+        keywords: "black screen netflix hdcp drm help",
+        run: () => {
+          setAppMode("sender");
+          setShowDrmHelp((open) => !open);
+        },
+      },
+      {
+        id: "export-perf",
+        label: "Export performance telemetry log (JSON)",
+        category: "Quality",
+        keywords: "json download stats diagnostics",
+        disabled: telemetry.length === 0,
+        run: exportPerfLog,
+      },
+      {
+        id: "disconnect",
+        label: "Disconnect from TV",
+        category: "Connection",
+        keywords: "close session disconnect stop",
+        disabled: !status.connected && !status.reconnecting,
+        run: () => void stopCasting(),
+      },
+    ],
+    [
+      appMode,
+      beginCasting,
+      captureReady,
+      casting,
+      paused,
+      requestKeyframe,
+      selectedSourceId,
+      settings.audioRouting,
+      showDrmHelp,
+      status.connected,
+      status.paired,
+      status.reconnecting,
+      telemetry.length,
+      testingNetwork,
+      toggleCastMute,
+      togglePause,
+      stopCasting,
+      virtualDisplay.enabled,
+    ],
+  );
+
+  useEffect(() => {
+    if (!showMoreMenu) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(event.target as Node)) {
+        setShowMoreMenu(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setShowMoreMenu(false);
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [showMoreMenu]);
+
   return (
     <main className="app-shell">
       <header className="topbar">
         <div className="brand-lockup">
-          <div className="brand-mark"><svg viewBox="0 0 36 36" aria-hidden="true"><rect x="2" y="2" width="32" height="32" rx="10" /><path d="M15 10v16l12-8z" /></svg></div>
-          <div><div className="brand-name">LanCast</div><div className="brand-subtitle">LOCAL SCREEN CASTING</div></div>
+          <div className="brand-mark">
+            <svg viewBox="0 0 36 36" aria-hidden="true">
+              <rect x="2" y="2" width="32" height="32" rx="10" />
+              <path d="M15 10v16l12-8z" />
+            </svg>
+          </div>
+          <span className="brand-name">LanCast</span>
         </div>
-        <div className="topbar-center" style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <span className={`status-pill ${status.paired ? "good" : status.connected || status.reconnecting ? "waiting" : ""}`}><span className="status-light" />{status.paired ? `Connected${pairedDeviceName ? ` · ${pairedDeviceName}` : ""}` : status.reconnecting ? "Reconnecting" : status.connected ? "Pairing with TV" : "Not connected"}</span>
+
+        <nav className="nav-links" aria-label="Primary navigation">
+          <button
+            className={`nav-link ${appMode === "sender" && !showDrmHelp ? "active" : ""}`}
+            aria-current={appMode === "sender" && !showDrmHelp ? "page" : undefined}
+            onClick={() => {
+              setAppMode("sender");
+              setShowDrmHelp(false);
+            }}
+          >
+            Sender
+          </button>
+          <button
+            className={`nav-link ${appMode === "receiver" ? "active" : ""}`}
+            aria-current={appMode === "receiver" ? "page" : undefined}
+            onClick={() => {
+              setAppMode("receiver");
+              setShowDrmHelp(false);
+            }}
+          >
+            Web Receiver
+          </button>
+          <button
+            className={`nav-link ${showDrmHelp ? "active" : ""}`}
+            aria-expanded={showDrmHelp}
+            onClick={() => {
+              if (appMode !== "sender") setAppMode("sender");
+              setShowDrmHelp((open) => !open);
+            }}
+          >
+            Help &amp; DRM
+          </button>
+        </nav>
+
+        <div className="topbar-right">
+          <span
+            className={`topbar-status ${status.paired ? "is-connected" : status.connected || status.reconnecting ? "is-waiting" : ""}`}
+          >
+            <span className="status-dot" aria-hidden="true" />
+            <span className="topbar-status-text">
+              {status.paired
+                ? `Connected${pairedDeviceName ? ` · ${pairedDeviceName}` : ""}`
+                : status.reconnecting
+                  ? "Reconnecting"
+                  : status.connected
+                    ? "Pairing"
+                    : "Not connected"}
+            </span>
+          </span>
           {(status.connected || status.reconnecting) && (
-            <button className="button button-quiet small-button" onClick={() => void stopCasting()}>Disconnect</button>
+            <button className="button button-quiet small-button" onClick={() => void stopCasting()}>
+              Disconnect
+            </button>
           )}
-        </div>
-        <div className="topbar-actions">
-          <span className="privacy-indicator"><span>●</span> {status.paired ? "Encrypted local connection" : "Local connection"}</span>
-          <button className="button button-quiet small-button" onClick={() => void checkUpdates()} disabled={checkingUpdate}>{checkingUpdate ? "Checking…" : "Check updates"}</button>
-          <button className="button button-quiet small-button" onClick={() => void window.lancast.system.openExternal("https://rauell1.github.io/LanCast/troubleshooting.html")}>Troubleshooting</button>
-          <button className="button button-quiet small-button" onClick={() => void window.lancast.system.openDisplaySettings()}>HDMI help</button>
+          <div className="more-menu-wrap" ref={moreMenuRef}>
+            <button
+              className="button button-quiet small-button"
+              onClick={() => setShowMoreMenu((open) => !open)}
+              aria-expanded={showMoreMenu}
+              aria-haspopup="menu"
+            >
+              More ▾
+            </button>
+            {showMoreMenu && (
+              <div className="menu-popover" role="menu" aria-label="Utilities">
+                <button
+                  role="menuitem"
+                  onClick={() => {
+                    setShowMoreMenu(false);
+                    setShowPalette(true);
+                  }}
+                >
+                  <span>Command palette</span>
+                  <kbd className="kbd-hint mono-num">Ctrl+K</kbd>
+                </button>
+                <button
+                  role="menuitem"
+                  disabled={checkingUpdate}
+                  onClick={() => {
+                    setShowMoreMenu(false);
+                    void checkUpdates();
+                  }}
+                >
+                  <span>{checkingUpdate ? "Checking for updates…" : "Check for updates"}</span>
+                </button>
+                <button
+                  role="menuitem"
+                  onClick={() => {
+                    setShowMoreMenu(false);
+                    void window.lancast.system.openDisplaySettings();
+                  }}
+                >
+                  <span>HDMI &amp; display settings</span>
+                </button>
+                <button
+                  role="menuitem"
+                  onClick={() => {
+                    setShowMoreMenu(false);
+                    void window.lancast.system.openExternal("https://rauell1.github.io/LanCast/troubleshooting.html");
+                  }}
+                >
+                  <span>Troubleshooting guide</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
@@ -757,7 +1291,7 @@ export default function App() {
           <div style={{ flex: 1, minWidth: 0 }}>
             <div><strong>Update available:</strong> {updateProgress ? updateProgress.status : updateResult.message}</div>
             {!updateProgress && updateResult.releaseNotes && (
-              <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>{updateResult.releaseNotes}</div>
+              <div className="muted" style={{ marginTop: 4 }}>{updateResult.releaseNotes}</div>
             )}
             {updateProgress && (
               <div className="audio-meter" style={{ marginTop: 6, height: 6 }}>
@@ -774,126 +1308,257 @@ export default function App() {
         </div>
       )}
 
-      <section className="hero-row">
-        <div><span className="eyebrow">YOUR SCREEN, ON YOUR TV</span><h1>Cast directly.<br /><span>No cloud in between.</span></h1></div>
-        <div className="hero-copy"><p>Open LanCast on your TV, pick it below, choose a screen or app, and press Start casting.</p><div className="hero-note"><span className="hero-note-dot" /> Works offline on Wi-Fi · Encrypted · Ctrl+Shift+P to pause</div></div>
-      </section>
-
-      <div className="quickstart-bar" aria-label="Quick start steps">
-        <span className={`quickstart-step ${status.paired ? "done" : "current"}`}><strong>1</strong> {status.paired ? `Connected to ${pairedDeviceName ?? "TV"}` : "Connect to your TV"}</span>
-        <span className="quickstart-arrow">→</span>
-        <span className={`quickstart-step ${casting ? "done" : status.paired ? "current" : ""}`}><strong>2</strong> {selectedSourceId ? "Screen or app selected" : "Pick a screen or app"}</span>
-        <span className="quickstart-arrow">→</span>
-        <span className={`quickstart-step ${casting ? "current" : ""}`}><strong>3</strong> {casting ? "Casting live with audio" : "Press Start casting"}</span>
-      </div>
-
-      <div className="workspace-grid">
-        <div className="workspace-main">
-          <DeviceScanner
-            devices={devices}
-            selectedDeviceId={selectedDeviceId}
-            onSelectDevice={(id) => { setSelectedDeviceId(id); const device = devices.find((item) => item.id === id); if (device) setManualIp(device.ip); }}
-            manualIp={manualIp}
-            onManualIpChange={setManualIp}
-            pin={pin}
-            onPinChange={setPin}
-            status={status.message}
-            connected={status.connected}
-            paired={status.paired}
-            busy={busy}
-            onConnectWifi={() => void connectWifi()}
-            scanningLan={scanningLan}
-            onScanLan={() => void scanLanNow()}
-            lastTarget={lastTarget}
-            onReconnectLast={() => void reconnectLast()}
-            adbDevices={adbDevices}
-            selectedAdbSerial={selectedAdbSerial}
-            onSelectAdb={setSelectedAdbSerial}
-            onRefreshAdb={() => void refreshAdb()}
-            onConnectUsb={() => void connectUsb()}
-            onInstallUsb={() => void installReceiver()}
-            trusted={trusted}
-            remember={remember}
-            onRememberChange={setRemember}
-            onForget={(id) => void forgetReceiver(id)}
-          />
-          <SourcePicker
-            sources={sources}
-            selectedSourceId={selectedSourceId}
-            onSelectSource={onSelectSource}
-            settings={settings}
-            onSettingsChange={onSettingsChange}
-            isPaired={status.paired}
-            captureReady={captureReady}
-            isCasting={casting}
-            audioLevel={audioLevel}
-            audioActive={audioActive}
-            onStart={() => void beginCasting()}
-            onStop={() => void stopCasting()}
-            onRefresh={() => void refreshSources()}
-          />
-        </div>
-        <div className="workspace-side">
-          <StreamSettingsPanel
-            settings={settings}
-            onChange={onSettingsChange}
-            receiverCodecs={status.codecs}
-            receiverAudioCodecs={status.audioCodecs}
-            casting={casting}
-            onBattery={onBattery}
-            pairedTvName={status.paired ? pairedDeviceName : null}
-            appPrefs={appPrefs}
-            onAppPrefsChange={(patch) => {
-              void window.lancast.system.setAppPrefs(patch).then((next) => setAppPrefs(next)).catch(() => undefined);
-            }}
-          />
-          <div className="live-status panel">
-            <div className="live-status-head"><span className="live-label"><span className={casting ? "live-pulse" : "live-idle"} />{casting ? (paused ? "PAUSED" : "LIVE STREAM") : "SESSION STATUS"}</span><span className="muted">LAN</span></div>
-            <div className="status-message">{status.message}</div>
-            <div className="stat-row"><span>Estimated one-way (RTT / 2)</span><strong>{status.latencyMs === null ? "n/a" : `${status.latencyMs.toFixed(0)} ms`}</strong></div>
-            {casting && <div className="stat-row"><span>Video codec</span><strong>{activeCodec ?? "n/a"}</strong></div>}
-            {casting && <div className="stat-row"><span>Audio</span><strong>{activeAudioCodec ?? "n/a"}</strong></div>}
-            {casting && <div className="stat-row"><span>Capture</span><strong>{activePipeline ?? "n/a"}</strong></div>}
-            {casting && <div className="stat-row"><span>{settings.adaptive ? "Live bitrate (adaptive)" : "Live bitrate"}</span><strong>{liveBitrate === null ? "n/a" : `${liveBitrate.toFixed(1)} Mbps`}</strong></div>}
-            {status.paired && <div className="stat-row"><span>Link</span><strong>{status.trusted ? "Encrypted · trusted TV" : "Encrypted"}</strong></div>}
-            {status.paired && (
-              <div className="button-row" style={{ marginTop: 10 }}>
-                <button className="button button-quiet small-button" onClick={() => void runNetworkTest()} disabled={testingNetwork}>
-                  {testingNetwork ? "Testing network…" : "Test my network"}
+      {appMode === "receiver" ? (
+        <WebReceiverView
+          onQuickPairUri={(uri) => void handlePairFromQr(uri)}
+          onEmitHid={(event) => {
+            if (settings.allowRemoteInput) {
+              void window.lancast.cast.simulateHidInput?.(event);
+            }
+          }}
+        />
+      ) : (
+        <>
+          <section className="workspace-header">
+            <div className="workspace-title-group">
+              <h1>Cast directly on your local network</h1>
+              <span className="workspace-subtitle">
+                Encrypted UDP + XOR-FEC · HDR10 · Surround Audio ·{" "}
+                <button className="inline-cmd-trigger" onClick={() => setShowPalette(true)}>
+                  Quick Actions (Ctrl+K)
                 </button>
+              </span>
+            </div>
+            <div className="workspace-steps" aria-label="Casting workflow">
+              <span className={`step-item ${status.paired ? "is-done" : "is-active"}`}>
+                1. {status.paired ? pairedDeviceName ?? "TV Connected" : "Connect TV"}
+              </span>
+              <span className="step-sep" aria-hidden="true">·</span>
+              <span className={`step-item ${casting ? "is-done" : status.paired ? "is-active" : ""}`}>
+                2. {selectedSourceId ? "Source Ready" : "Pick Source"}
+              </span>
+              <span className="step-sep" aria-hidden="true">·</span>
+              <span className={`step-item ${casting ? "is-active" : ""}`}>
+                3. {casting ? (paused ? "Paused" : "Casting Live") : "Start Casting"}
+              </span>
+            </div>
+          </section>
+
+          <DrmTroubleshooter
+            open={showDrmHelp}
+            onClose={() => setShowDrmHelp(false)}
+            onOpenSettings={() => void window.lancast.system.openDisplaySettings()}
+          />
+
+          <div className="workspace-grid">
+            <DeviceScanner
+              devices={devices}
+              selectedDeviceId={selectedDeviceId}
+              onSelectDevice={(id) => { setSelectedDeviceId(id); const device = devices.find((item) => item.id === id); if (device) setManualIp(device.ip); }}
+              manualIp={manualIp}
+              onManualIpChange={setManualIp}
+              pin={pin}
+              onPinChange={setPin}
+              status={status.message}
+              connected={status.connected}
+              paired={status.paired}
+              busy={busy}
+              onConnectWifi={() => void connectWifi()}
+              onConnectExtra={(device) => void handleConnectExtra(device)}
+              connectedReceivers={status.connectedReceivers ?? []}
+              onDisconnectReceiver={(receiverId) => void handleDisconnectReceiver(receiverId)}
+              onPairFromQr={(uri) => void handlePairFromQr(uri)}
+              onWakeDevice={(device) => void handleWakeDevice(device)}
+              autoWakeTv={settings.autoWakeTv ?? true}
+              onAutoWakeTvChange={(value) => onSettingsChange({ ...settings, autoWakeTv: value })}
+              scanningLan={scanningLan}
+              onScanLan={() => void scanLanNow()}
+              lastTarget={lastTarget}
+              onReconnectLast={() => void reconnectLast()}
+              adbDevices={adbDevices}
+              selectedAdbSerial={selectedAdbSerial}
+              onSelectAdb={setSelectedAdbSerial}
+              onRefreshAdb={() => void refreshAdb()}
+              onConnectUsb={() => void connectUsb()}
+              onInstallUsb={() => void installReceiver()}
+              trusted={trusted}
+              remember={remember}
+              onRememberChange={setRemember}
+              onForget={(id) => void forgetReceiver(id)}
+            />
+
+            <SourcePicker
+              sources={sources}
+              selectedSourceId={selectedSourceId}
+              onSelectSource={onSelectSource}
+              settings={settings}
+              onSettingsChange={onSettingsChange}
+              virtualDisplay={virtualDisplay}
+              onToggleVirtualDisplay={(enabled) => void handleToggleVirtualDisplay(enabled)}
+              isPaired={status.paired}
+              captureReady={captureReady}
+              isCasting={casting}
+              paused={paused}
+              liveBitrate={liveBitrate}
+              elapsedSeconds={elapsedSeconds}
+              audioLevel={audioLevel}
+              audioActive={audioActive}
+              onStart={() => void beginCasting()}
+              onStop={() => void stopCasting()}
+              onTogglePause={togglePause}
+              onToggleMute={toggleCastMute}
+              onRequestKeyframe={requestKeyframe}
+              onStepBitrate={stepBitrate}
+              onRefresh={() => void refreshSources()}
+            />
+
+            <div className="workspace-side">
+              <StreamSettingsPanel
+                settings={settings}
+                onChange={onSettingsChange}
+                receiverCodecs={status.codecs}
+                receiverAudioCodecs={status.audioCodecs}
+                casting={casting}
+                onBattery={onBattery}
+                pairedTvName={status.paired ? pairedDeviceName : null}
+                appPrefs={appPrefs}
+                onAppPrefsChange={(patch) => {
+                  void window.lancast.system.setAppPrefs(patch).then((next) => setAppPrefs(next)).catch(() => undefined);
+                }}
+              />
+              <div className="live-status panel">
+                <div className="live-status-head">
+                  <span className="live-label">
+                    <span className={casting ? "live-pulse" : "live-idle"} />
+                    {casting ? (paused ? "PAUSED" : "LIVE STREAM") : "SESSION STATUS"}
+                  </span>
+                  <span className="muted-meta mono-num">
+                    {casting ? formatElapsedDuration(elapsedSeconds) : "PROTOCOL V3"}
+                  </span>
+                </div>
+                <div className="status-message">{status.message}</div>
+                <div className="stat-row">
+                  <span>Estimated one-way (RTT / 2)</span>
+                  <strong className="mono-num">{status.latencyMs === null ? "n/a" : `${status.latencyMs.toFixed(1)} ms`}</strong>
+                </div>
+                <div className="stat-row">
+                  <span>Transport</span>
+                  <strong className="mono-num">
+                    {status.paired
+                      ? status.activeTransport === "tcp"
+                        ? "TCP (Encrypted)"
+                        : `UDP + XOR-FEC${status.fecRecovered ? ` · ${status.fecRecovered} recovered` : ""}`
+                      : settings.transport === "tcp"
+                        ? "TCP"
+                        : "UDP + XOR-FEC (Auto)"}
+                  </strong>
+                </div>
+                {casting && <div className="stat-row"><span>Video codec</span><strong>{activeCodec ?? "n/a"}</strong></div>}
+                {casting && <div className="stat-row"><span>Audio</span><strong>{activeAudioCodec ?? "n/a"} · {settings.audioRouting === "app-only" ? "App only" : settings.audioRouting === "off" ? "Muted" : "System"}</strong></div>}
+                {casting && <div className="stat-row"><span>Capture</span><strong>{activePipeline ?? "n/a"}</strong></div>}
+                {casting && (
+                  <div className="stat-row">
+                    <span>{settings.adaptive ? "Live bitrate (adaptive)" : "Live bitrate"}</span>
+                    <strong className="mono-num">{liveBitrate === null ? "n/a" : `${liveBitrate.toFixed(1)} Mbps`}</strong>
+                  </div>
+                )}
+                {status.paired && (
+                  <div className="stat-row">
+                    <span>Link</span>
+                    <strong>{status.trusted ? "Encrypted · trusted TV" : "Encrypted"}</strong>
+                  </div>
+                )}
+                {settings.allowRemoteInput && (
+                  <div className="hid-monitor" aria-label="Two-way HID input monitor">
+                    <div className="subheading" style={{ marginBottom: 4 }}>
+                      <span>Remote Input (HID) active</span>
+                      <button
+                        className="text-button"
+                        onClick={() =>
+                          void window.lancast.cast.simulateHidInput?.({
+                            kind: "gamepad",
+                            padIndex: 0,
+                            buttonsMask: 1,
+                            lx: 0.75,
+                            ly: -0.25,
+                            rx: 0,
+                            ry: 0,
+                            lt: 0,
+                            rt: 0.85,
+                          })
+                        }
+                      >
+                        Test Gamepad HID
+                      </button>
+                    </div>
+                    <div className="hid-feed-list">
+                      {hidEvents.length === 0 ? (
+                        <span className="muted">Waiting for gamepad, keyboard, or mouse packets from TV…</span>
+                      ) : (
+                        hidEvents.map((entry, idx) => <div key={`${idx}-${entry}`}>{entry}</div>)
+                      )}
+                    </div>
+                  </div>
+                )}
+                {status.paired && (
+                  <div className="button-row" style={{ marginTop: 10 }}>
+                    <button className="button button-quiet small-button" onClick={() => void runNetworkTest()} disabled={testingNetwork}>
+                      {testingNetwork ? "Testing network…" : "Test my network"}
+                    </button>
+                  </div>
+                )}
+                {networkAdvice && (
+                  <div className="warning-inline" style={{ marginTop: 8, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                    <span>{networkAdvice.summary}</span>
+                    <button
+                      className="button button-primary small-button"
+                      onClick={() => {
+                        onSettingsChange({ ...settingsRef.current, ...networkAdvice.patch });
+                        setNetworkAdvice(null);
+                        setNotice("Recommended network preset applied.");
+                      }}
+                    >
+                      {networkAdvice.label}
+                    </button>
+                  </div>
+                )}
+                {casting && (
+                  <TelemetryChart
+                    points={telemetry.slice(-30)}
+                    backPressure={status.backPressure}
+                    onExportLog={exportPerfLog}
+                    onResetStats={() => {
+                      setTelemetry([]);
+                      setNotice("Telemetry history cleared.");
+                    }}
+                  />
+                )}
+                {casting && (
+                  <div className="button-row" style={{ marginTop: 10 }}>
+                    <button className="button button-secondary" onClick={togglePause}>{paused ? "Resume (Ctrl+Shift+P)" : "Pause (Ctrl+Shift+P)"}</button>
+                  </div>
+                )}
+                {paused && <div className="warning-inline">Stream is paused. Resume here, press Ctrl+Shift+P, or press play on the TV remote.</div>}
+                {status.reconnecting && <div className="warning-inline">The connection dropped. LanCast keeps capturing and will resume as soon as the TV is back.</div>}
+                {status.backPressure && <div className="warning-inline">Network is congested; some frames are being dropped to limit delay.</div>}
               </div>
-            )}
-            {networkAdvice && (
-              <div className="warning-inline" style={{ marginTop: 8, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                <span>{networkAdvice.summary}</span>
-                <button
-                  className="button button-primary small-button"
-                  onClick={() => {
-                    onSettingsChange({ ...settingsRef.current, ...networkAdvice.patch });
-                    setNetworkAdvice(null);
-                    setNotice("Recommended network preset applied.");
-                  }}
-                >
-                  {networkAdvice.label}
-                </button>
-              </div>
-            )}
-            {casting && <TelemetryChart points={telemetry.slice(-30)} backPressure={status.backPressure} onExportLog={exportPerfLog} />}
-            {casting && (
-              <div className="button-row" style={{ marginTop: 10 }}>
-                <button className="button button-secondary" onClick={togglePause}>{paused ? "Resume (Ctrl+Shift+P)" : "Pause (Ctrl+Shift+P)"}</button>
-              </div>
-            )}
-            {paused && <div className="warning-inline">Stream is paused. Resume here, press Ctrl+Shift+P, or press play on the TV remote.</div>}
-            {status.reconnecting && <div className="warning-inline">The connection dropped. LanCast keeps capturing and will resume as soon as the TV is back.</div>}
-            {status.backPressure && <div className="warning-inline">Network is congested; some frames are being dropped to limit delay.</div>}
+            </div>
           </div>
-        </div>
-      </div>
+        </>
+      )}
+
+      <CommandPalette
+        open={showPalette}
+        commands={paletteCommands}
+        onClose={() => setShowPalette(false)}
+      />
 
       {notice && <div className="notice" role="status"><span>i</span>{notice}<button aria-label="Dismiss message" onClick={() => setNotice("")}>×</button></div>}
-      <DrmTroubleshooter onOpenSettings={() => void window.lancast.system.openDisplaySettings()} />
-      <footer className="footer"><span>LanCast · Free and open source</span><span>Video stays on your local network · No cloud relay</span><span>Bluetooth is not used for video</span></footer>
+      <footer className="footer">
+        <span>LanCast · Free and open source</span>
+        <span>Video stays on your local network · No cloud relay</span>
+        <span>Bluetooth is not used for video</span>
+      </footer>
     </main>
   );
 }

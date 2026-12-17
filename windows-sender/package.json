@@ -1,18 +1,22 @@
 {
   "name": "lancast-windows",
-  "version": "1.5.0",
+  "version": "2.0.0",
   "description": "Local Wi-Fi screen and audio casting sender for LanCast TV",
   "license": "MIT",
   "author": "LanCast contributors",
   "main": "dist-electron/electron/main.js",
   "scripts": {
-    "dev": "concurrently -k \"vite --host 0.0.0.0\" \"tsc -p electron/tsconfig.json --watch\" \"wait-on http://127.0.0.1:5173 dist-electron/electron/main.js && electron .\"",
-    "build": "node scripts/generate-icons.mjs && tsc -p electron/tsconfig.json && vite build",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p electron/tsconfig.json --noEmit",
+    "dev": "vite --host 0.0.0.0 --port 3000",
+    "dev:electron": "concurrently -k \"vite --host 0.0.0.0\" \"tsc -p electron/tsconfig.json --watch\" \"wait-on http://127.0.0.1:5173 dist-electron/electron/main.js && electron .\"",
+    "build": "vite build",
+    "build:electron": "node scripts/generate-icons.mjs && tsc -p electron/tsconfig.json && vite build",
+    "lint": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
-    "dist:win": "npm run build && electron-builder --win portable nsis",
-    "dist:mac": "npm run build && electron-builder --mac dmg zip",
-    "dist:linux": "npm run build && electron-builder --linux AppImage deb",
+    "test:v3": "tsx --test tests/*.node.test.ts",
+    "dist:win": "npm run build:electron && electron-builder --win portable nsis",
+    "dist:mac": "npm run build:electron && electron-builder --mac dmg zip",
+    "dist:linux": "npm run build:electron && electron-builder --linux AppImage deb",
     "package:win": "npm run dist:win"
   },
   "dependencies": {
@@ -28,13 +32,9 @@
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",
-    "concurrently": "10.1.0",
-    "electron": "45.6.1",
-    "electron-builder": "26.18.0",
     "typescript": "7.0.2",
     "vite": "8.4.1",
-    "vitest": "5.1.2",
-    "wait-on": "9.5.1"
+    "vitest": "5.1.2"
   },
   "build": {
     "appId": "com.lancast.sender",

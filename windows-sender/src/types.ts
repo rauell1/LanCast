@@ -1,4 +1,7 @@
+import type { HidInputEvent } from "../shared/hidInput";
+
 export const TEST_PATTERN_SOURCE_ID = "lancast:test-pattern";
+export const VIRTUAL_DISPLAY_SOURCE_ID = "web-preview:virtual-display";
 
 export type SourceKind = "screen" | "window";
 export type VideoCodecName = "h264" | "h265" | "av1";
@@ -7,6 +10,11 @@ export type AudioCodecName = "opus" | "pcm_s16le" | "pcm_s24le";
 export type AudioCodecPreference = "auto" | "opus" | "opus_510" | "pcm_s16le" | "pcm_s24le";
 export type CaptureResolution = 540 | 720 | 1080 | 1440 | 2160;
 export type CaptureFps = 30 | 60 | 120;
+export type TransportMode = "auto" | "udp-fec" | "tcp";
+export type HdrMode = "sdr" | "hdr10";
+export type AudioChannels = 2 | 6 | 8;
+export type AudioRoutingMode = "system" | "app-only" | "off";
+export type CaptureEngine = "auto" | "dxgi-native" | "webcodecs";
 export type RemoteAction = "pause" | "resume" | "quality-up" | "quality-down" | "keyframe" | "mute-toggle";
 
 export interface CaptureSource {
@@ -16,10 +24,43 @@ export interface CaptureSource {
   thumbnail?: string;
   appIcon?: string;
   displayIndex?: number;
+  isVirtualDisplay?: boolean;
 }
-export interface ReceiverDevice { id: string; name: string; ip: string; port: number; source: "UDP" | "mDNS" | "LAN"; lastSeen: number; receiverId?: string }
+
+export interface ReceiverDevice {
+  id: string;
+  name: string;
+  ip: string;
+  port: number;
+  udpPort?: number;
+  mac?: string;
+  features?: string[];
+  source: "UDP" | "mDNS" | "LAN";
+  lastSeen: number;
+  receiverId?: string;
+}
+
 export interface AdbDevice { serial: string; state: string; details: string }
-export interface TrustedReceiver { receiverId: string; name: string; pairedAt: number }
+export interface TrustedReceiver { receiverId: string; name: string; pairedAt: number; mac?: string }
+
+export interface ConnectedReceiver {
+  receiverId: string;
+  name: string;
+  host: string;
+  port: number;
+  latencyMs: number | null;
+  transport: "udp-fec" | "tcp";
+  fecRecovered: number;
+}
+
+export interface VirtualDisplayState {
+  enabled: boolean;
+  width: number;
+  height: number;
+  refreshHz: number;
+  driverAvailable: boolean;
+  statusMessage: string;
+}
 
 export interface StreamSettings {
   resolution: CaptureResolution;
@@ -28,12 +69,19 @@ export interface StreamSettings {
   bitrateMbps: number;
   lowLatency: boolean;
   systemAudio: boolean;
+  audioRouting?: AudioRoutingMode;
+  audioChannels?: AudioChannels;
   adaptive: boolean;
   codec: CodecPreference;
   audioCodec: AudioCodecPreference;
+  hdrMode?: HdrMode;
+  transport?: TransportMode;
+  captureEngine?: CaptureEngine;
   allow4k: boolean;
   autoStart: boolean;
   allowRemoteMute?: boolean;
+  allowRemoteInput?: boolean;
+  autoWakeTv?: boolean;
 }
 
 export interface AppPrefs {
@@ -56,7 +104,7 @@ export interface CastStatus {
   message: string;
   latencyMs: number | null;
   backPressure: boolean;
-  /** Current bytes queued in the main-process TCP socket buffer. */
+  /** Current bytes queued in the main-process socket buffer. */
   socketBufferedBytes: number;
   /** Latest telemetry reported by the TV receiver (when supported). */
   tvStats?: ReceiverStats | null;
@@ -69,6 +117,9 @@ export interface CastStatus {
   trusted: boolean;
   codecs: VideoCodecName[];
   audioCodecs: AudioCodecName[];
+  activeTransport?: "udp-fec" | "tcp";
+  fecRecovered?: number;
+  connectedReceivers?: ConnectedReceiver[];
 }
 
 export interface ConnectRequest {
@@ -76,6 +127,9 @@ export interface ConnectRequest {
   port: number;
   pin?: string;
   remember: boolean;
+  transport?: TransportMode;
+  mac?: string;
+  autoWake?: boolean;
 }
 
 export interface PairResult {
@@ -84,6 +138,7 @@ export interface PairResult {
   trusted: boolean;
   codecs: VideoCodecName[];
   audioCodecs: AudioCodecName[];
+  transport?: "udp-fec" | "tcp";
 }
 
 export interface UpdateCheckResult {
@@ -113,12 +168,25 @@ export interface LanCastApi {
   };
   cast: {
     connect(request: ConnectRequest): Promise<PairResult>;
+    connectExtra?(request: ConnectRequest): Promise<PairResult>;
+    disconnectReceiver?(receiverId: string): Promise<void>;
     sendPacket(type: number, flags: number, timestampUs: number, payload: Uint8Array): Promise<boolean>;
     disconnect(): Promise<void>;
     onStatus(callback: (status: CastStatus) => void): () => void;
     onControl(callback: (action: RemoteAction) => void): () => void;
+    onHidInput?(callback: (event: HidInputEvent) => void): () => void;
+    setRemoteInputEnabled?(enabled: boolean): Promise<void>;
+    simulateHidInput?(event: HidInputEvent): Promise<void>;
+    sendCecWake?(receiverId?: string): Promise<string>;
     reportState(state: { casting: boolean; paused: boolean }): Promise<void>;
     onTrayCommand(callback: (command: TrayCommand) => void): () => void;
+  };
+  wake?: {
+    sendWol(macAddress: string, host?: string): Promise<string>;
+  };
+  virtualDisplay?: {
+    getState(): Promise<VirtualDisplayState>;
+    setExtended(enabled: boolean, width: number, height: number, refreshHz: number): Promise<VirtualDisplayState>;
   };
   trust: {
     list(): Promise<TrustedReceiver[]>;
@@ -126,7 +194,7 @@ export interface LanCastApi {
     forgetAll(): Promise<void>;
   };
   capture: {
-    prepare(sourceId: string, systemAudio: boolean): Promise<void>;
+    prepare(sourceId: string, systemAudio: boolean, audioRouting?: AudioRoutingMode): Promise<void>;
   };
   discovery: {
     onDevices(callback: (devices: ReceiverDevice[]) => void): () => void;

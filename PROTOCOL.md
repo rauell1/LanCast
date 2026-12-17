@@ -49,10 +49,14 @@ An individual payload is capped at 8 MiB. After decryption the receiver applies 
 | 15 | `CONTROL` | both | sealed | JSON `{action}`: `pause`, `resume`, `quality-up`, `quality-down`, `keyframe` or `mute-toggle` (PC to TV `pause`/`resume` toggles the TV Privacy Shield) |
 | 16 | `STATS` | TV to PC | sealed | JSON `{p95JitterMs, decodeMs, videoQueueDepth, audioBufferMs, audioUnderruns, droppedFrames}` sent every 500 ms for closed-loop adaptive quality |
 | 17 | `VIDEO_FRAGMENT` | PC to TV | sealed | 4-byte big-endian header `[uint16 index, uint16 count]` followed by a slice of a large video frame so audio and control packets interleave between slices |
+| 18 | `UDP_NEGOTIATE` | both | sealed | JSON `{udpPort, fecGroupSize, maxDatagramBytes}` activating Protocol 3 encrypted UDP media (`LCU3` datagrams with XOR-FEC parity) |
+| 19 | `UDP_NACK` | TV to PC | sealed | JSON `{missingSeqs: number[]}` requesting selective retransmission of dropped UDP media shards |
+| 20 | `HID_INPUT` | TV to PC | sealed | Compact binary gamepad (`kind=1`, 14 B), mouse (`kind=2`, 8 B), or keyboard (`kind=3`) event gated by host opt-in |
+| 21 | `CEC_WAKE` | PC to TV | sealed | JSON `{oneTouchPlay: true}` requesting Android TV screen wake and HDMI-CEC active-source switching |
 
 <div align="justify">
 
-A `CONFIG` payload contains `width`, `height`, `videoCodec` (`h264`, `h265`, or `av1`, and only a codec the TV listed in `PAIR_INFO`), `audioCodec` (`opus`, `pcm_s24le` on Android 12+, or `pcm_s16le`, matching the TV's `audioCodecs` list; defaults to `pcm_s16le` for 1.1.0 peers), `audioSampleRate` (48000), `audioChannels` (2), `fps` (30, 60, or 120), `bitrateMbps` (2 to 100) and `systemAudio`. Width and height must be even and between 64 and 4096. Parameter sets travel in the encoder's Annex-B keyframes. The sender resends `CONFIG` after a reconnect and may send it again at any time (for example on live resolution, FPS, or source switches); the TV restarts its decoder when the size or codec changes.
+A `CONFIG` payload contains `width`, `height`, `videoCodec` (`h264`, `h265`, or `av1`), `audioCodec` (`opus`, `pcm_s24le` on Android 12+, or `pcm_s16le`), `audioSampleRate` (48000), `audioChannels` (`2`, `6` for 5.1 Surround, or `8` for 7.1 Surround), `fps` (30, 60, or 120), `bitrateMbps` (2 to 100), `systemAudio`, `audioRouting` (`"system"`, `"app-only"`, or `"off"`), `hdrMode` (`"sdr"` or `"hdr10"` with BT.2020/PQ 10-bit signaling), `transport` (`"udp-fec"` or `"tcp"`), and optional `virtualDisplay` metadata. Width and height must be even and between 64 and 4096. Parameter sets travel in the encoder's Annex-B keyframes. The sender resends `CONFIG` after a reconnect and may send it again at any time (for example on live resolution, FPS, or source switches); the TV restarts its decoder when the size, codec, or HDR mode changes.
 
 </div>
 

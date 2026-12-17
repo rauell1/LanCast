@@ -6,6 +6,7 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,6 +39,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -92,6 +94,7 @@ fun CastSurfaceScreen(
 ) {
     val context = LocalContext.current
     val showOverlay = remember { mutableStateOf(true) }
+    val showStatsGraph = remember { mutableStateOf(false) }
     val scaleMode = remember { mutableStateOf(DisplayScaleMode.FIT) }
     val interactionTick = remember { mutableLongStateOf(0L) }
     val pausedSeconds = remember { mutableLongStateOf(0L) }
@@ -228,54 +231,94 @@ fun CastSurfaceScreen(
                 ) {
                     Text("PRIVACY SHIELD ACTIVE", color = Color(0xFF9CA5FF).copy(alpha = alpha), fontSize = 15.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
                     Text("Stream paused", color = Color.White.copy(alpha = alpha), fontSize = 34.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Screen hidden · press Play on the remote or Ctrl+Shift+P on your PC to resume", color = Color(0xFFB6B7C2).copy(alpha = alpha), fontSize = 16.sp)
+                    Text("Screen hidden · press Play on the remote or Ctrl+Shift+P on your PC to resume", color = Color(0xFFC0C3D4).copy(alpha = alpha), fontSize = 16.sp)
                 }
             }
         }
         if (showOverlay.value) {
-            Column(
-                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    .background(Color(0xCC09090B)).padding(horizontal = 24.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+            // TV-safe overscan margins with polished dark-glass HUD panel
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 40.dp, vertical = 22.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("LanCast is playing · encrypted", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                        Text(status, color = Color(0xFFB6B7C2), fontSize = 13.sp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xDF0D101A), RoundedCornerShape(16.dp))
+                        .border(1.dp, Color(0xFF2D334D), RoundedCornerShape(16.dp))
+                        .padding(horizontal = 22.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("LanCast · Encrypted LAN Stream", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                            Text(status, color = Color(0xFFC0C3D4), fontSize = 13.sp)
+                        }
+                        val avLabel = measuredAvOffsetMs?.let { "${if (it >= 0) "+" else ""}${"%.0f".format(it)} ms" } ?: "n/a"
+                        Text(
+                            "${width}×${height} · $codecLabel · $audioLabel · ${fps.toInt()} FPS · ${"%.1f".format(bitrateMbps)} Mbps · $latencyLabel · dec ${"%.1f".format(decodeMs)} ms · jit ${"%.1f".format(p95JitterMs)} ms · AV $avLabel · drop $droppedFrames",
+                            color = Color(0xFFC5CCFF),
+                            style = TextStyle(fontSize = 12.sp, fontFeatureSettings = "tnum")
+                        )
                     }
-                    val avLabel = measuredAvOffsetMs?.let { "${if (it >= 0) "+" else ""}${"%.0f".format(it)} ms" } ?: "n/a"
+                    if (showStatsGraph.value && frameIntervalsMs.size >= 2) {
+                        Canvas(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(38.dp)
+                                .background(Color(0x88151826), RoundedCornerShape(8.dp))
+                        ) {
+                            val maxMs = 50f
+                            val refY = size.height * (1f - (16.67f / maxMs))
+                            drawLine(Color(0x6672E5B1), Offset(0f, refY), Offset(size.width, refY), strokeWidth = 1.5f)
+                            val path = Path()
+                            frameIntervalsMs.forEachIndexed { idx, ms ->
+                                val x = (idx.toFloat() / (frameIntervalsMs.size - 1)) * size.width
+                                val clamped = (ms / maxMs).coerceIn(0f, 1f)
+                                val y = size.height * (1f - clamped)
+                                if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                            }
+                            drawPath(path, Color(0xFF8993FF), style = Stroke(width = 2.5f))
+                        }
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Button(onClick = { bumpOverlay(); onMute() }, modifier = Modifier.widthIn(min = 98.dp)) {
+                            Text(if (muted) "Unmute" else "Mute")
+                        }
+                        Button(onClick = { bumpOverlay(); onRemote(RemoteCommand.TOGGLE_PAUSE) }, modifier = Modifier.widthIn(min = 98.dp)) {
+                            Text(if (paused) "Resume" else "Pause")
+                        }
+                        OutlinedButton(onClick = { bumpOverlay(); scaleMode.value = scaleMode.value.next() }) {
+                            Text("Scale: ${scaleMode.value.label}")
+                        }
+                        OutlinedButton(onClick = { bumpOverlay(); onAdjustSync(-50) }) { Text("Sync -50ms") }
+                        OutlinedButton(onClick = { bumpOverlay(); onAdjustSync(50) }) { Text("Sync +50ms") }
+                        OutlinedButton(onClick = { bumpOverlay(); showStatsGraph.value = !showStatsGraph.value }) {
+                            Text(if (showStatsGraph.value) "Hide graph" else "Stats graph")
+                        }
+                        OutlinedButton(onClick = { bumpOverlay(); onExportLog() }) { Text("Export log") }
+                        Text(
+                            "A/V: ${if (syncOffsetMs >= 0) "+$syncOffsetMs" else "$syncOffsetMs"} ms · vBuf $videoQueueDepth · aBuf ${audioBufferMs}ms · xrun $audioUnderruns",
+                            color = Color(0xFFC0C3D4),
+                            style = TextStyle(fontSize = 12.sp, fontFeatureSettings = "tnum")
+                        )
+                        Button(onClick = onDisconnect, modifier = Modifier.widthIn(min = 120.dp)) { Text("Disconnect") }
+                    }
                     Text(
-                        "${width}x${height} · $codecLabel · $audioLabel · ${fps.toInt()} FPS · ${"%.1f".format(bitrateMbps)} Mbps · $latencyLabel · dec ${"%.1f".format(decodeMs)} ms · jit p95 ${"%.1f".format(p95JitterMs)} ms · vBuf $videoQueueDepth · aBuf ${audioBufferMs}ms · xrun $audioUnderruns · AV $avLabel · drop $droppedFrames",
-                        color = Color(0xFFBFC6FF),
+                        "Up/Down: quality · Left/Right: scale · Play/Pause: pause · OK: hide/show HUD (auto-hides in 4.5s)",
+                        color = Color(0xFF9499B2),
                         fontSize = 12.sp
                     )
                 }
-                if (frameIntervalsMs.size >= 2) {
-                    Canvas(modifier = Modifier.fillMaxWidth().height(34.dp).background(Color(0x66171923), RoundedCornerShape(6.dp))) {
-                        val maxMs = 50f
-                        val refY = size.height * (1f - (16.67f / maxMs))
-                        drawLine(Color(0x5572E5B1), Offset(0f, refY), Offset(size.width, refY), strokeWidth = 1.5f)
-                        val path = Path()
-                        frameIntervalsMs.forEachIndexed { idx, ms ->
-                            val x = (idx.toFloat() / (frameIntervalsMs.size - 1)) * size.width
-                            val clamped = (ms / maxMs).coerceIn(0f, 1f)
-                            val y = size.height * (1f - clamped)
-                            if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
-                        }
-                        drawPath(path, Color(0xFF8993FF), style = Stroke(width = 2.5f))
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Button(onClick = { bumpOverlay(); onMute() }, modifier = Modifier.widthIn(min = 104.dp)) { Text(if (muted) "Unmute" else "Mute") }
-                    Button(onClick = { bumpOverlay(); onRemote(RemoteCommand.TOGGLE_PAUSE) }, modifier = Modifier.widthIn(min = 104.dp)) { Text(if (paused) "Resume" else "Pause") }
-                    OutlinedButton(onClick = { bumpOverlay(); scaleMode.value = scaleMode.value.next() }) { Text("Scale: ${scaleMode.value.label}") }
-                    OutlinedButton(onClick = { bumpOverlay(); onAdjustSync(-50) }) { Text("Sync -50ms") }
-                    OutlinedButton(onClick = { bumpOverlay(); onAdjustSync(50) }) { Text("Sync +50ms") }
-                    OutlinedButton(onClick = { bumpOverlay(); onExportLog() }) { Text("Export log") }
-                    Text("A/V: ${if (syncOffsetMs >= 0) "+$syncOffsetMs" else "$syncOffsetMs"} ms", color = Color(0xFFB6B7C2), fontSize = 13.sp)
-                    Button(onClick = onDisconnect, modifier = Modifier.widthIn(min = 130.dp)) { Text("Disconnect") }
-                }
-                Text("Up/Down: quality  ·  Play/Pause: pause  ·  OK: hide/show bar (auto-hides in 4.5s)", color = Color(0xFF8E91A0), fontSize = 12.sp)
             }
         }
     }
