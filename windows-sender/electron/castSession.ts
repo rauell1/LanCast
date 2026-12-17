@@ -61,6 +61,12 @@ const TARGET_SOCKET_QUEUE_MS = 150;
 const MIN_VIDEO_QUEUE_BYTES = 128 * 1024;
 const MAX_VIDEO_QUEUE_BYTES = 2 * 1024 * 1024;
 const VIDEO_FRAGMENT_THRESHOLD = 48 * 1024;
+/** UDP must put new frames on the TV screen within this long, or media moves to TCP. */
+const UDP_WATCHDOG_STALL_MS = 3_000;
+/** Video frames that must be sent over UDP before (and during) a stall for it to count. */
+const UDP_WATCHDOG_MIN_FRAMES = 20;
+/** About 0.8 MB of paced datagrams; beyond this the link cannot keep up. */
+const UDP_MAX_QUEUED_DATAGRAMS = 700;
 const VIDEO_FRAGMENT_SLICE = 32 * 1024;
 const KNOWN_CODECS: VideoCodecName[] = ["h264", "h265", "av1"];
 const KNOWN_AUDIO_CODECS: AudioCodecName[] = ["opus", "pcm_s24le", "pcm_s16le"];
@@ -92,6 +98,7 @@ export class CastSession {
   private udpFramesSent = 0;
   private lastTvUdpFrames = 0;
   private udpStallStartMs = 0;
+  private udpFramesSentAtStall = 0;
   private senderToReceiverKey: Uint8Array | null = null;
   private senderToReceiverNonce: Uint8Array | null = null;
   private pingTimer: NodeJS.Timeout | null = null;
@@ -185,6 +192,15 @@ export class CastSession {
     if (this.udpTransport && this.udpVerified && (type === MESSAGE.VIDEO || type === MESSAGE.AUDIO)) {
       const isAudio = type === MESSAGE.AUDIO;
       const isKey = !isAudio && (flags & FLAG_KEY_FRAME) !== 0;
+      if (!isAudio) {
+        // The pacer is behind: drop video (never audio) until the next keyframe instead of building delay.
+        if (this.udpTransport.queuedDatagrams > UDP_MAX_QUEUED_DATAGRAMS) {
+          this.droppingVideoUntilKeyFrame = true;
+          return false;
+        }
+        if (this.droppingVideoUntilKeyFrame && !isKey) return false;
+        if (isKey) this.droppingVideoUntilKeyFrame = false;
+      }
       const sentShards = this.udpTransport.sendFrame(payload, timestampUs, isAudio, isKey);
       if (!isAudio && sentShards > 0) this.udpFramesSent += 1;
       return sentShards > 0;
@@ -385,6 +401,7 @@ export class CastSession {
     this.udpFramesSent = 0;
     this.lastTvUdpFrames = 0;
     this.udpStallStartMs = 0;
+    this.udpFramesSentAtStall = 0;
     if (!this.udpTransport) return;
     this.udpTransport.stop();
     this.udpTransport = null;
@@ -556,20 +573,7 @@ export class CastSession {
         const stats = parseJson(payload);
         const decodedFrames = typeof stats.decodedFrames === "number" ? stats.decodedFrames : undefined;
         const tvUdpFrames = typeof stats.udpFrames === "number" ? stats.udpFrames : undefined;
-        // Watchdog: if verified UDP stops delivering frames to the TV for >=2.5s while sending video,
-        // seamlessly fall back to encrypted TCP so the screen can never stay dark.
-        if (this.udpTransport && this.udpVerified && typeof tvUdpFrames === "number" && this.udpFramesSent >= 20) {
-          if (tvUdpFrames > this.lastTvUdpFrames) {
-            this.lastTvUdpFrames = tvUdpFrames;
-            this.udpStallStartMs = 0;
-          } else if (this.udpStallStartMs === 0) {
-            this.udpStallStartMs = Date.now();
-          } else if (Date.now() - this.udpStallStartMs >= 2_500) {
-            this.stopUdpTransport();
-            this.update({ ...this.status, activeTransport: "tcp" });
-            this.onControl("keyframe");
-          }
-        }
+        if (this.udpTransport && this.udpVerified) this.checkUdpWatchdog(decodedFrames, tvUdpFrames);
         this.update({
           ...this.status,
           socketBufferedBytes: attempt.socket.writableLength,
@@ -666,6 +670,37 @@ export class CastSession {
         return;
       default:
         throw new Error(`Receiver sent unexpected message type ${packet.type}.`);
+    }
+  }
+
+  /**
+   * Falls back to encrypted TCP when UDP media is not reaching the TV's screen.
+   * Progress means the TV decoded new frames (or, for TVs that do not report decoding,
+   * assembled new UDP frames). Small inter frames can arrive while every large keyframe
+   * is lost to Wi-Fi burst drops, so decoded frames are the signal that counts. The stall
+   * clock only runs while video is actually being sent, so a paused stream never trips it.
+   */
+  private checkUdpWatchdog(decodedFrames: number | undefined, tvUdpFrames: number | undefined): void {
+    const progress = typeof decodedFrames === "number" ? decodedFrames : tvUdpFrames;
+    if (typeof progress !== "number") return;
+    if (progress !== this.lastTvUdpFrames) {
+      // Any change counts as progress; a smaller value means the TV restarted its decoder.
+      this.lastTvUdpFrames = progress;
+      this.udpStallStartMs = 0;
+      return;
+    }
+    if (this.udpFramesSent < UDP_WATCHDOG_MIN_FRAMES) return;
+    const now = Date.now();
+    if (this.udpStallStartMs === 0) {
+      this.udpStallStartMs = now;
+      this.udpFramesSentAtStall = this.udpFramesSent;
+      return;
+    }
+    const sentDuringStall = this.udpFramesSent - this.udpFramesSentAtStall;
+    if (now - this.udpStallStartMs >= UDP_WATCHDOG_STALL_MS && sentDuringStall >= UDP_WATCHDOG_MIN_FRAMES) {
+      this.stopUdpTransport();
+      this.update({ ...this.status, activeTransport: "tcp", message: "Wi-Fi dropped UDP video; switched to TCP" });
+      this.onControl("keyframe");
     }
   }
 

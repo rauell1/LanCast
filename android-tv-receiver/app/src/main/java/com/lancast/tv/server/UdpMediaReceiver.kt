@@ -2,6 +2,7 @@ package com.lancast.tv.server
 
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.Cipher
@@ -10,7 +11,12 @@ import javax.crypto.spec.SecretKeySpec
 
 /**
  * Protocol v3 encrypted UDP media receiver with XOR-FEC single-shard loss recovery
- * and selective NACK reporting for multi-shard losses.
+ * and selective NACK reporting.
+ *
+ * Every gap in the datagram sequence is remembered and asked for again (a few times, then
+ * given up), however far back it is. Wi-Fi drops packets in runs, so a large keyframe can lose
+ * dozens of consecutive datagrams; XOR-FEC repairs only one per block, and a keyframe that
+ * never completes leaves the TV screen black while small frames keep arriving.
  */
 class UdpMediaReceiver(
     private val key: ByteArray,
@@ -37,10 +43,15 @@ class UdpMediaReceiver(
         val parity = HashMap<Int, ParityBlock>()
     }
 
+    private class MissingSeq(val noticedAtNs: Long) {
+        var lastNackAtNs = 0L
+        var tries = 0
+    }
+
     private val pending = LinkedHashMap<Int, PendingFrame>()
     private val completedFrames = LinkedHashSet<Int>()
-    private val seenSeqs = HashSet<Int>()
-    private var highestSeq = -1
+    private val missing = LinkedHashMap<Long, MissingSeq>()
+    private var highestSeq = -1L
     var boundPort: Int = 0
         private set
 
@@ -65,16 +76,23 @@ class UdpMediaReceiver(
         thread = null
         pending.clear()
         completedFrames.clear()
-        seenSeqs.clear()
+        missing.clear()
     }
 
     private fun receiveLoop(sock: DatagramSocket) {
         val buf = ByteArray(2048)
         val packet = DatagramPacket(buf, buf.size)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        try { sock.soTimeout = MAINTENANCE_INTERVAL_MS } catch (_: Exception) { }
         while (running.get()) {
             try {
-                sock.receive(packet)
+                packet.setLength(buf.size)
+                try {
+                    sock.receive(packet)
+                } catch (_: SocketTimeoutException) {
+                    sendNacks(System.nanoTime())
+                    continue
+                }
                 if (packet.length < HEADER_SIZE + TAG_BYTES) continue
                 val aad = buf.copyOfRange(0, HEADER_SIZE)
                 val header = ByteBuffer.wrap(aad)
@@ -95,19 +113,72 @@ class UdpMediaReceiver(
                 cipher.updateAAD(aad)
                 val plain = cipher.doFinal(buf, HEADER_SIZE, packet.length - HEADER_SIZE)
 
+                val now = System.nanoTime()
+                trackSequence(seq.toLong() and 0xffffffffL, now)
                 if ((flags and FLAG_PROBE) != 0) {
                     onProbe()
                     continue
                 }
-                ingestShard(seq, frameId, shardIndex, shardCount, fecBlockId, fecBlockSize, flags, timestampUs, plain)
+                ingestShard(frameId, shardIndex, shardCount, fecBlockId, fecBlockSize, flags, timestampUs, plain)
+                sendNacks(now)
             } catch (_: Exception) {
                 if (!running.get()) break
             }
         }
     }
 
+    /** Records which sequence numbers arrived, so every gap can be asked for again. */
+    private fun trackSequence(seq: Long, nowNs: Long) {
+        if (highestSeq < 0L) {
+            highestSeq = seq
+            return
+        }
+        if (seq > highestSeq) {
+            val gap = seq - highestSeq - 1
+            if (gap > MAX_TRACKED_GAP) {
+                // Too far to repair (sender restarted or a long outage): start over from here.
+                missing.clear()
+            } else {
+                var s = highestSeq + 1
+                while (s < seq) {
+                    missing[s] = MissingSeq(nowNs)
+                    s += 1
+                }
+            }
+            highestSeq = seq
+            while (missing.size > MAX_TRACKED_MISSING) missing.remove(missing.keys.first())
+        } else {
+            missing.remove(seq)
+        }
+    }
+
+    /**
+     * Asks the sender to resend datagrams that are still missing after a short reorder grace.
+     * Each one is asked for up to [MAX_NACK_TRIES] times, [NACK_RETRY_NS] apart, then dropped.
+     * Some of them may already be repaired by FEC; the sender resends those too, which costs
+     * about as many extra datagrams as were lost, and the receiver ignores the duplicates.
+     */
+    private fun sendNacks(nowNs: Long) {
+        if (missing.isEmpty()) return
+        val due = ArrayList<Int>()
+        val iterator = missing.entries.iterator()
+        while (iterator.hasNext()) {
+            val (seq, entry) = iterator.next()
+            if (nowNs - entry.noticedAtNs > MISSING_EXPIRY_NS || entry.tries >= MAX_NACK_TRIES && nowNs - entry.lastNackAtNs >= NACK_RETRY_NS) {
+                iterator.remove()
+                continue
+            }
+            if (entry.tries >= MAX_NACK_TRIES || nowNs - entry.noticedAtNs < REORDER_GRACE_NS) continue
+            if (entry.lastNackAtNs != 0L && nowNs - entry.lastNackAtNs < NACK_RETRY_NS) continue
+            entry.lastNackAtNs = nowNs
+            entry.tries += 1
+            due.add(seq.toInt())
+            if (due.size >= MAX_NACKS_PER_PASS) break
+        }
+        due.chunked(NACK_BATCH).forEach { onNack(it) }
+    }
+
     private fun ingestShard(
-        seq: Int,
         frameId: Int,
         shardIndex: Int,
         shardCount: Int,
@@ -118,11 +189,6 @@ class UdpMediaReceiver(
         payload: ByteArray
     ) {
         if (shardCount !in 1..4096 || shardIndex !in 0 until shardCount) return
-        seenSeqs.add(seq)
-        if (seq > highestSeq) highestSeq = seq
-        if (seenSeqs.size > 4096) {
-            seenSeqs.removeAll { it < highestSeq - 2048 }
-        }
         if (completedFrames.contains(frameId)) return
         val frame = pending.getOrPut(frameId) {
             if (pending.size >= 24) {
@@ -176,9 +242,6 @@ class UdpMediaReceiver(
             if (completedFrames.size > 128) completedFrames.remove(completedFrames.first())
             if (frame.isAudio) onAudio(assembled, frame.timestampUs)
             else onVideo(assembled, frame.timestampUs, frame.isKey)
-        } else if (highestSeq > 4) {
-            val missing = (maxOf(0, highestSeq - 16) until highestSeq).filter { !seenSeqs.contains(it) }
-            if (missing.size >= 2) onNack(missing.take(16))
         }
     }
 
@@ -190,5 +253,15 @@ class UdpMediaReceiver(
         private const val FLAG_AUDIO = 2
         private const val FLAG_FEC_PARITY = 4
         private const val FLAG_PROBE = 8
+        private const val MAINTENANCE_INTERVAL_MS = 5
+        private const val REORDER_GRACE_NS = 4_000_000L
+        private const val NACK_RETRY_NS = 30_000_000L
+        private const val MISSING_EXPIRY_NS = 600_000_000L
+        private const val MAX_NACK_TRIES = 4
+        /** The sender honours at most 32 sequence numbers per UDP_NACK message. */
+        private const val NACK_BATCH = 32
+        private const val MAX_NACKS_PER_PASS = 256
+        private const val MAX_TRACKED_GAP = 4_096L
+        private const val MAX_TRACKED_MISSING = 8_192
     }
 }

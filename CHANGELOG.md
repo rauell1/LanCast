@@ -2,6 +2,15 @@
 
 All notable changes to LanCast are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.0.2] 2026-12-17
+
+### Fixed
+- **Black TV screen while connected (UDP transport):** Large keyframes sent over UDP were lost when Wi-Fi dropped a run of packets. The TV only asked again for gaps among the last 16 datagrams, so the keyframe never completed and the TV discarded every following frame while it waited. The PC's safety check counted the small frames that still arrived as success, so it never moved the stream to TCP. Now:
+  - The TV remembers every missing datagram and asks for it again up to four times (`UdpMediaReceiver.kt`).
+  - The PC spreads large frames over a few milliseconds instead of one burst, and drops video cleanly when the link cannot keep up (`udpTransport.ts`, `castSession.ts`).
+  - The PC moves media to TCP within about three seconds whenever the TV is not decoding new frames, and a paused stream no longer triggers that check (`castSession.ts`).
+- **Keyframe requests in the worker encoder:** A dropped keyframe now asks the off-thread video worker for a new one, not only the main-thread encoder (`encoder.ts`).
+
 ## [2.0.0] — 2026-12-17
 
 ### Added — Protocol v3 & Major Capabilities
