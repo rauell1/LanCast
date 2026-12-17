@@ -60,7 +60,7 @@ function inTriangle(px, py, ax, ay, bx, by, cx, cy) {
 
 function renderIcon(size) {
   const rgba = Buffer.alloc(size * size * 4);
-  const ss = 4;
+  const ss = size >= 512 ? 2 : 4;
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       let rSum = 0, gSum = 0, bSum = 0, aSum = 0;
@@ -101,7 +101,7 @@ function renderIcon(size) {
 fs.mkdirSync(outDir, { recursive: true });
 const sizes = [16, 24, 32, 48, 64, 128, 256];
 const pngs = sizes.map((size) => ({ size, data: renderIcon(size) }));
-fs.writeFileSync(path.join(outDir, "icon.png"), pngs[pngs.length - 1].data);
+fs.writeFileSync(path.join(outDir, "icon.png"), renderIcon(512));
 
 const header = Buffer.alloc(6);
 header.writeUInt16LE(0, 0);
