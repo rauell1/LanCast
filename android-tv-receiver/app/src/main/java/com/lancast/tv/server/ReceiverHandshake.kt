@@ -32,7 +32,10 @@ class ReceiverHandshake(
         val senderName: String,
         val trusted: Boolean,
         val inbound: PacketCipher,
-        val outbound: PacketCipher
+        val outbound: PacketCipher,
+        val protocolVersion: Int = CastProtocol.VERSION,
+        val senderToReceiverKey: ByteArray = ByteArray(0),
+        val senderToReceiverNonce: ByteArray = ByteArray(0)
     )
 
     /** Thrown after a REJECT has been sent; the message is safe to show on screen. */
@@ -45,19 +48,26 @@ class ReceiverHandshake(
     fun run(input: DataInputStream, output: DataOutputStream): Session {
         val hello = expect(input, CastProtocol.Type.HELLO, output)
         val senderId = hello.optString("senderId")
-        if (hello.optInt("protocol") != CastProtocol.VERSION || !TrustedSenderStore.ID_PATTERN.matches(senderId)) {
+        val requestedProtocol = hello.optInt("protocol")
+        val validProtocol = requestedProtocol == CastProtocol.VERSION || requestedProtocol == CastProtocol.COMPAT_VERSION
+        if (!validProtocol || !TrustedSenderStore.ID_PATTERN.matches(senderId)) {
             reject(output, "Invalid pairing request")
         }
         val senderName = hello.optString("senderName", "Windows PC").take(80).ifBlank { "Windows PC" }
         val knownToken = trustStore.token(senderId)
+        val negotiatedVersion = minOf(requestedProtocol, CastProtocol.VERSION)
         writeJson(output, CastProtocol.Type.PAIR_INFO, JSONObject()
+            .put("protocol", negotiatedVersion)
             .put("receiverId", receiverId)
             .put("receiverName", receiverName)
             .put("trusted", knownToken != null)
             .put("pinLocked", pinManager.isLocked())
             .put("codecs", JSONArray(codecs))
             .put("audioCodecs", JSONArray(audioCodecs))
-            .put("features", JSONArray(listOf("stats", "fragments"))))
+            .put("features", JSONArray(listOf(
+                "stats", "fragments", "udp-media", "fec", "input-hid", "gamepad",
+                "hdr10", "surround-51", "surround-71", "cec-wake", "qr-pair", "clipboard", "media-drop"
+            ))))
         if (senderId == "lancast-scan-00000001") throw ProbeCompleted()
 
         val pake = expect(input, CastProtocol.Type.PAKE, output)
@@ -100,7 +110,16 @@ class ReceiverHandshake(
             true
         } else mode == Spake2.AuthMode.TOKEN
         CastProtocol.writeSealed(output, outbound, CastProtocol.Type.ACCEPT, 0, 0, accept.toString().toByteArray(Charsets.UTF_8))
-        return Session(senderId, senderName, trusted, inbound, outbound)
+        return Session(
+            senderId = senderId,
+            senderName = senderName,
+            trusted = trusted,
+            inbound = inbound,
+            outbound = outbound,
+            protocolVersion = negotiatedVersion,
+            senderToReceiverKey = result.keys.senderToReceiverKey.copyOf(),
+            senderToReceiverNonce = result.keys.senderToReceiverNonce.copyOf()
+        )
     }
 
     private fun expect(input: DataInputStream, type: Int, output: DataOutputStream): JSONObject {

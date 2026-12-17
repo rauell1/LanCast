@@ -8,13 +8,16 @@ import {
   FLAG_WINDOWS_ORIGIN_PING,
   MESSAGE,
   parsePackets,
+  PROTOCOL_FEATURES,
+  PROTOCOL_VERSION,
   type ControlAction,
   type ParsedPacket,
 } from "../shared/protocol";
-import type { AudioCodecName, CastStatus, VideoCodecName } from "../src/types";
+import type { AudioCodecName, CastStatus, MediaDropRequest, TransportMode, VideoCodecName } from "../src/types";
 import { PingTracker } from "./pingTracker";
 import { bytesToHex, constantTimeEqual, hexToBytes, PacketCipher, Spake2Party, type AuthMode, type Spake2Result } from "./secureChannel";
 import type { TrustStore } from "./trustStore";
+import { UdpMediaTransport } from "./udpTransport";
 
 export interface ConnectOptions {
   host: string;
@@ -25,6 +28,8 @@ export interface ConnectOptions {
   remember?: boolean;
   /** Reconnect automatically if the link drops while paired. */
   autoReconnect?: boolean;
+  /** Preferred media transport ("auto" | "udp-fec" | "tcp"). */
+  transport?: TransportMode;
 }
 
 export interface PairResult {
@@ -33,6 +38,7 @@ export interface PairResult {
   trusted: boolean;
   codecs: VideoCodecName[];
   audioCodecs: AudioCodecName[];
+  transport?: "udp-fec" | "tcp";
 }
 
 type HandshakeState = "pair-info" | "pake-reply" | "accept" | "paired";
@@ -80,6 +86,9 @@ export class CastSession {
   private receiveBuffer: Uint8Array = new Uint8Array(0);
   private sendCipher: PacketCipher | null = null;
   private receiveCipher: PacketCipher | null = null;
+  private udpTransport: UdpMediaTransport | null = null;
+  private senderToReceiverKey: Uint8Array | null = null;
+  private senderToReceiverNonce: Uint8Array | null = null;
   private pingTimer: NodeJS.Timeout | null = null;
   private reconnectTimer: NodeJS.Timeout | null = null;
   private reconnectIndex = 0;
@@ -88,6 +97,7 @@ export class CastSession {
   private activeBitrateBps = 14_000_000;
   private droppingVideoUntilKeyFrame = false;
   private receiverSupportsFragments = false;
+  private receiverSupportsUdp = false;
   private readonly pingTracker = new PingTracker();
   private status: CastStatus = idleStatus("Not connected");
 
@@ -96,9 +106,30 @@ export class CastSession {
     private readonly trust: TrustStore,
     private readonly onControl: (action: ControlAction) => void = () => undefined,
     private readonly senderName = `LanCast Windows (${os.hostname().slice(0, 40)})`,
+    private readonly onHidPayload: (payload: Uint8Array) => void = () => undefined,
   ) {}
 
   get isPaired(): boolean { return this.attempt?.state === "paired"; }
+
+  get currentStatus(): CastStatus { return { ...this.status }; }
+
+  sendCecWake(): boolean {
+    return this.send(MESSAGE.CEC_WAKE, 0, 0, json({ action: "one-touch-play" }));
+  }
+
+  sendClipboardSync(text: string): boolean {
+    const clean = text.slice(0, 16_384);
+    if (!clean) return false;
+    return this.send(MESSAGE.CLIPBOARD_SYNC, 0, 0, json({ text: clean, sender: this.senderName }));
+  }
+
+  sendMediaDrop(request: MediaDropRequest): boolean {
+    return this.send(MESSAGE.MEDIA_DROP, 0, 0, json({
+      fileName: request.fileName.slice(0, 120),
+      kind: request.kind,
+      sizeBytes: Math.max(0, Math.round(request.sizeBytes)),
+    }));
+  }
 
   async connect(options: ConnectOptions): Promise<PairResult> {
     this.cancelReconnect();
@@ -143,6 +174,13 @@ export class CastSession {
           this.activeBitrateBps = Math.round(cfg.bitrateMbps * 1_000_000);
         }
       } catch { /* Ignore */ }
+    }
+    // Route VIDEO and AUDIO packets over encrypted UDP + XOR-FEC when negotiated (Protocol v3).
+    if (this.udpTransport && (type === MESSAGE.VIDEO || type === MESSAGE.AUDIO)) {
+      const isAudio = type === MESSAGE.AUDIO;
+      const isKey = !isAudio && (flags & FLAG_KEY_FRAME) !== 0;
+      const sentShards = this.udpTransport.sendFrame(payload, timestampUs, isAudio, isKey);
+      return sentShards > 0;
     }
     const buffered = socket.writableLength;
     if (type === MESSAGE.VIDEO) {
@@ -239,7 +277,12 @@ export class CastSession {
       socket.once("connect", () => {
         if (this.attempt !== attempt) return;
         this.update({ ...this.status, connected: true, message: "Connected; securing the link…" });
-        const hello = { protocol: 2, senderId: this.trust.senderId, senderName: this.senderName };
+        const hello = {
+          protocol: PROTOCOL_VERSION,
+          senderId: this.trust.senderId,
+          senderName: this.senderName,
+          features: PROTOCOL_FEATURES,
+        };
         socket.write(Buffer.from(encodePacket({ type: MESSAGE.HELLO, flags: 0, timestampUs: 0, payload: json(hello) })));
       });
       socket.connect(options.port, options.host);
@@ -256,9 +299,12 @@ export class CastSession {
     if (this.attempt !== attempt) return;
     this.attempt = null;
     this.stopPing();
+    this.stopUdpTransport();
     this.pingTracker.clear();
     this.sendCipher = null;
     this.receiveCipher = null;
+    this.senderToReceiverKey = null;
+    this.senderToReceiverNonce = null;
     const options = this.lastOptions;
     if (wasPaired && options?.autoReconnect) {
       this.reconnectIndex = 0;
@@ -305,6 +351,7 @@ export class CastSession {
     const attempt = this.attempt;
     this.attempt = null;
     this.stopPing();
+    this.stopUdpTransport();
     this.pingTracker.clear();
     if (!attempt) return;
     attempt.settle(new Error("Connection cancelled."));
@@ -316,8 +363,16 @@ export class CastSession {
     } catch { /* Socket may already be closing. */ }
     this.sendCipher = null;
     this.receiveCipher = null;
+    this.senderToReceiverKey = null;
+    this.senderToReceiverNonce = null;
     socket.end();
     setTimeout(() => { if (!socket.destroyed) socket.destroy(); }, 300).unref();
+  }
+
+  private stopUdpTransport(): void {
+    if (!this.udpTransport) return;
+    this.udpTransport.stop();
+    this.udpTransport = null;
   }
 
   private handleData(chunk: Uint8Array, attempt: Attempt): void {
@@ -367,7 +422,9 @@ export class CastSession {
     const audioCodecs = Array.isArray(value.audioCodecs)
       ? KNOWN_AUDIO_CODECS.filter((codec) => (value.audioCodecs as unknown[]).includes(codec))
       : (["pcm_s16le"] as AudioCodecName[]);
-    this.receiverSupportsFragments = Array.isArray(value.features) && (value.features as unknown[]).includes("fragments");
+    const featureList = Array.isArray(value.features) ? (value.features as unknown[]) : [];
+    this.receiverSupportsFragments = featureList.includes("fragments");
+    this.receiverSupportsUdp = featureList.includes("udp-media");
     const tvTrustsUs = value.trusted === true;
     const token = this.trust.token(receiverId);
     if (!tvTrustsUs && token) this.trust.forget(receiverId);
@@ -405,6 +462,8 @@ export class CastSession {
     attempt.result = result;
     this.sendCipher = new PacketCipher(result.keys.senderToReceiverKey, result.keys.senderToReceiverNonce);
     this.receiveCipher = new PacketCipher(result.keys.receiverToSenderKey, result.keys.receiverToSenderNonce);
+    this.senderToReceiverKey = new Uint8Array(result.keys.senderToReceiverKey);
+    this.senderToReceiverNonce = new Uint8Array(result.keys.senderToReceiverNonce);
     attempt.state = "accept";
     this.writeClear(attempt, MESSAGE.CONFIRM, json({ confirm: bytesToHex(result.confirmSender) }));
   }
@@ -424,6 +483,7 @@ export class CastSession {
     attempt.state = "paired";
     this.reconnectIndex = 0;
     this.epoch += 1;
+    const activeTransport: "udp-fec" | "tcp" = this.udpTransport ? "udp-fec" : "tcp";
     this.update({
       connected: true,
       paired: true,
@@ -438,9 +498,11 @@ export class CastSession {
       trusted: attempt.info.trusted,
       codecs: attempt.info.codecs,
       audioCodecs: attempt.info.audioCodecs,
+      activeTransport,
+      fecRecovered: 0,
     });
     this.startPing();
-    attempt.settle(null, attempt.info);
+    attempt.settle(null, { ...attempt.info, transport: activeTransport });
   }
 
   private handleSecurePacket(packet: ParsedPacket, attempt: Attempt): void {
@@ -489,6 +551,47 @@ export class CastSession {
             droppedFrames: Number(stats.droppedFrames) || 0,
           },
         });
+        return;
+      }
+      case MESSAGE.UDP_NEGOTIATE: {
+        if (attempt.options.transport === "tcp" || !this.receiverSupportsUdp) return;
+        const neg = parseJson(payload);
+        const udpPort = Number(neg.udpPort);
+        const fecGroupSize = Number(neg.fecGroupSize) || 4;
+        if (
+          Number.isInteger(udpPort) &&
+          udpPort >= 1024 &&
+          udpPort <= 65535 &&
+          this.senderToReceiverKey &&
+          this.senderToReceiverNonce
+        ) {
+          this.stopUdpTransport();
+          const udp = new UdpMediaTransport({
+            remoteHost: attempt.options.host,
+            remotePort: udpPort,
+            key: this.senderToReceiverKey,
+            noncePrefix: this.senderToReceiverNonce,
+            fecGroupSize,
+          });
+          udp.start();
+          this.udpTransport = udp;
+          this.update({ ...this.status, activeTransport: "udp-fec" });
+        }
+        return;
+      }
+      case MESSAGE.UDP_NACK: {
+        if (!this.udpTransport) return;
+        const nack = parseJson(payload);
+        if (Array.isArray(nack.seqs)) {
+          const seqs = nack.seqs.filter((n): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0);
+          if (seqs.length > 0) this.udpTransport.handleNack(seqs);
+        }
+        return;
+      }
+      case MESSAGE.HID_INPUT: {
+        if (payload.byteLength > 0 && payload.byteLength <= 64) {
+          this.onHidPayload(payload);
+        }
         return;
       }
       case MESSAGE.DISCONNECT:

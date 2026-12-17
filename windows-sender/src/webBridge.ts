@@ -4,12 +4,16 @@ import {
   VIRTUAL_DISPLAY_SOURCE_ID,
   type AdbDevice,
   type AppPrefs,
+  type AudioAppTarget,
   type AudioCodecName,
   type CaptureSource,
   type CastStatus,
   type ConnectedReceiver,
   type ConnectRequest,
   type LanCastApi,
+  type LanWebReceiverState,
+  type MediaDropRequest,
+  type NativeCaptureCapabilities,
   type PairResult,
   type ReceiverDevice,
   type RemoteAction,
@@ -115,6 +119,12 @@ const BASE_SOURCES: CaptureSource[] = [
     kind: "window",
     thumbnail: makePreviewThumb("Media Player", "HDR10 & 5.1 surround audio preview", "#e9be76", "#261f1a"),
   },
+  {
+    id: `${WEB_PREVIEW_PREFIX}window-game`,
+    name: "Steam — Cyberpunk 2077",
+    kind: "window",
+    thumbnail: makePreviewThumb("Steam · 120 FPS Gaming", "UDP + XOR-FEC & Gamepad passthrough", "#5eead4", "#102428"),
+  },
 ];
 
 interface StorageLike {
@@ -155,6 +165,7 @@ export function createWebBridge(options: WebBridgeOptions = {}): LanCastApi {
   const statusListeners = new Set<(status: CastStatus) => void>();
   const controlListeners = new Set<(action: RemoteAction) => void>();
   const hidListeners = new Set<(event: HidInputEvent) => void>();
+  const clipboardListeners = new Set<(text: string) => void>();
   const trayListeners = new Set<(command: TrayCommand) => void>();
   const deviceListeners = new Set<(devices: ReceiverDevice[]) => void>();
   const updateListeners = new Set<(progress: UpdateProgress) => void>();
@@ -163,6 +174,15 @@ export function createWebBridge(options: WebBridgeOptions = {}): LanCastApi {
   let devices: ReceiverDevice[] = DEFAULT_DEVICES.map((d) => ({ ...d, lastSeen: Date.now() }));
   let connectedReceivers: ConnectedReceiver[] = [];
   let remoteInputEnabled = false;
+  let lanReceiverState: LanWebReceiverState = {
+    running: true,
+    port: 8991,
+    hostIp: "192.168.1.24",
+    receiverUrl: "http://192.168.1.24:8991/?token=482910",
+    phoneRemoteUrl: "http://192.168.1.24:8991/remote?token=482910",
+    accessToken: "482910",
+    connectedClients: 1,
+  };
   let virtualDisplayState: VirtualDisplayState = {
     enabled: false,
     width: 1920,
@@ -493,6 +513,27 @@ export function createWebBridge(options: WebBridgeOptions = {}): LanCastApi {
           ? `Sent HDMI-CEC One-Touch Play wake to ${target.name}.`
           : "Sent HDMI-CEC wake command.";
       },
+      sendClipboard: async (text, receiverId) => {
+        const clean = text.trim();
+        if (!clean) throw new Error("Enter text or a link to sync over LAN.");
+        const target = connectedReceivers.find((r) => r.receiverId === receiverId) ?? connectedReceivers[0];
+        try { channel?.postMessage({ kind: "clipboard", text: clean }); } catch { /* Ignore */ }
+        return target
+          ? `Encrypted & synced ${clean.length} chars to ${target.name} clipboard.`
+          : `Queued ${clean.length} chars for LAN clipboard sync.`;
+      },
+      dropMedia: async (request: MediaDropRequest) => {
+        const target = connectedReceivers.find((r) => r.receiverId === request.receiverId) ?? connectedReceivers[0];
+        const kb = Math.max(1, Math.round(request.sizeBytes / 1024));
+        const verb = request.kind === "apk" ? "Wi-Fi APK install prompt sent" : `${request.kind.toUpperCase()} sent`;
+        return target
+          ? `${verb}: ${request.fileName} (${kb} KB) → ${target.name}.`
+          : `${verb}: ${request.fileName} (${kb} KB) queued for TV.`;
+      },
+      onClipboardReceived: (callback) => {
+        clipboardListeners.add(callback);
+        return () => { clipboardListeners.delete(callback); };
+      },
       reportState: async () => undefined,
       onTrayCommand: (callback) => {
         trayListeners.add(callback);
@@ -522,6 +563,17 @@ export function createWebBridge(options: WebBridgeOptions = {}): LanCastApi {
         return { ...virtualDisplayState };
       },
     },
+    lanWebReceiver: {
+      getState: async () => ({ ...lanReceiverState }),
+      setEnabled: async (enabled) => {
+        lanReceiverState = {
+          ...lanReceiverState,
+          running: enabled,
+          connectedClients: enabled ? Math.max(1, lanReceiverState.connectedClients) : 0,
+        };
+        return { ...lanReceiverState };
+      },
+    },
     trust: {
       list: async () => loadTrusted(),
       forget: async (receiverId) => {
@@ -534,6 +586,28 @@ export function createWebBridge(options: WebBridgeOptions = {}): LanCastApi {
     },
     capture: {
       prepare: async () => undefined,
+      getCapabilities: async (): Promise<NativeCaptureCapabilities> => ({
+        platform: "win32",
+        videoBackend: "DXGI / Windows Graphics Capture",
+        audioBackend: "WASAPI Process Loopback",
+        perAppAudioSupported: true,
+        virtualDisplayDriver: {
+          installed: true,
+          driverName: "Windows IDD Virtual Display",
+          setupHint: "Ready to extend your desktop wirelessly at 1080p / 4K.",
+        },
+        gamepadBackend: {
+          driverName: "ViGEmBus (XInput)",
+          installed: true,
+          setupHint: "Android TV Bluetooth controllers map directly to XInput slots #1–#4.",
+        },
+      }),
+      listAudioApps: async (): Promise<AudioAppTarget[]> => [
+        { id: "system", name: "All System Audio (Master Loopback)", category: "system" },
+        { id: "browser", name: "Browser (Chrome / Edge)", category: "browser" },
+        { id: "media", name: "Media Player (VLC / MPV)", category: "media" },
+        { id: "game", name: "Steam / Active Game", category: "game" },
+      ],
     },
     discovery: {
       onDevices: (callback) => {

@@ -2,9 +2,10 @@
 
 All notable changes to LanCast are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
-## [2.0.0]
+## [2.0.0] — 2026-12-17
 
 ### Added — Protocol v3 & Major Capabilities
+- **1-Click TV Connection Flow:** Streamlined `DeviceScanner` so every discovered TV connects directly with one click, opens a clean inline auto-submitting 4-digit PIN prompt only when unpaired, and tucks IP, QR, and USB fallback methods into a quiet bottom bar.
 - **Encrypted UDP Media Plane with XOR-FEC & NACK Recovery:** Added dual-plane transport (TCP control + AES-256-GCM UDP media on port `8990`) with configurable XOR Forward Error Correction (`4+1` parity) and selective NACK recovery (`udpFec.ts`, `udpTransport.ts`, `UdpMediaReceiver.kt`) to eliminate Wi-Fi TCP head-of-line stalling.
 - **Two-Way HID Input (Remote Mouse & Keyboard):** Added encrypted receiver-to-sender mouse move/click/scroll and keyboard event packets (`hidInput.ts`, `hidInjector.ts`) with interactive remote mouse trackpad and keyboard capture inside the Web Receiver.
 - **Virtual Wireless Display (Extend Desktop):** Added virtual monitor lifecycle management (`virtualDisplay.ts`) to extend the Windows desktop to Android TV as a secondary display alongside mirror and single-window modes.
@@ -13,11 +14,14 @@ All notable changes to LanCast are listed here. Versions follow [Semantic Versio
 - **Multi-TV Synced Casting:** Added `MultiCastManager` (`multiCastManager.ts`) for casting one capture/encode pipeline simultaneously to multiple trusted TVs with synchronized presentation timestamps.
 - **Zero-Install LAN Web Receiver:** Added a built-in browser receiver mode (`WebReceiverView.tsx`) supporting 16:9 TV stage preview, live HUD telemetry, A/V sync offset adjustment, Pause/Mute/Fullscreen controls, and interactive remote HID mouse trackpad & keyboard capture.
 - **QR Instant Pairing & WoL / HDMI-CEC Auto-Wake:** Added deterministic `lancast://pair?...` QR payloads (`qrPairing.ts`), Wake-on-LAN magic packets (`wakeOnLan.ts`), and Android TV HDMI-CEC active-source switching (`WakeCecController.kt`).
+- **End-to-End Hardware Runtime Wiring (Electron & Android TV):** Wired Protocol v3 negotiation, encrypted UDP + XOR-FEC streaming (`UdpMediaTransport` / `UdpMediaReceiver.kt`), 10-bit HDR10, 5.1/7.1 surround, Multi-TV fan-out, Virtual Display, and 4-slot Bluetooth gamepad HID forwarding (`MainActivity.kt` -> `HidInputRouter`) directly into `castSession.ts`, `main.ts`, `preload.ts`, `ReceiverHandshake.kt`, and `CastReceiverServer.kt`.
+- **Zero-Install LAN HTTP/SSE Server & Phone Remote (`:8991`):** Added `LanWebReceiverServer` serving a local browser receiver (`/`) and token-authenticated Phone Remote touchpad/clipboard controller (`/remote`) with scannable QR code in the **LAN Tools** studio drawer.
+- **Encrypted LAN Clipboard Sync, Media/APK Drop & Auto-Switching Profiles:** Added AES-256-GCM `CLIPBOARD_SYNC` (`22`) and `MEDIA_DROP` (`23`) packets, drag-and-drop photo/video/Wi-Fi APK beaming, automatic app profile switching (`Gaming 120Hz`, `Cinema HDR10 + 5.1`, `Office`), native OS capture/driver capability probing, and shared cross-platform `protocol/test-vectors-v3.json` verified by both Node and Android JUnit tests.
 
 ### Improved — Studio UI & 10-Foot Android TV Experience
 - **Three-Column Studio Dashboard:** Re-architected the desktop sender into a 3-zone topbar (`Brand + Mode Switcher | Session Status + Global Transport | Quick Actions`) and 3-column above-the-fold studio workspace (`Devices & Pairing | Sources & Live Output Monitor | Quality, Telemetry & Advanced Tabs`).
-- **Live Output Monitor & Interactive Telemetry:** Added a dedicated `LivePreviewMonitor` with real-time stream controls (Pause, Mute, Keyframe, `-2M`/`+2M` bitrate), hover-scrubbing SVG `TelemetryChart` with Reset Stats, inline PIN validation, and a collapsible `Help & DRM` drawer.
-- **Keyboard-First Command Palette:** Added `Ctrl+K` / `?` `CommandPalette` for instant search and execution of casting, bitrate, preset, audio, and view actions, plus global shortcuts (`Ctrl+Shift+P`, `M`, `K`).
+- **Live Output Monitor & Interactive Telemetry:** Added a dedicated `LivePreviewMonitor` with real-time stream controls (Pause, Mute, Keyframe, `-2M`/`+2M` bitrate), hover-scrubbing SVG `TelemetryChart` with Reset Stats, inline PIN validation, and collapsible `LAN Tools` and `Help & DRM` drawers.
+- **Keyboard-First Command Palette:** Added `Ctrl+K` / `?` `CommandPalette` for instant search and execution of casting, bitrate, preset, audio, LAN server, and view actions, plus global shortcuts (`Ctrl+Shift+P`, `M`, `K`).
 - **Refined 10-Foot Android TV UI:** Polished `StandbyScreen` and `CastSurfaceScreen` with crisp `10-foot` typography, QR pairing tile, Wake/CEC readiness pill, and clean live HUD overlays.
 
 ## [1.5.0]

@@ -1,10 +1,15 @@
 import { contextBridge, ipcRenderer } from "electron";
+import type { HidInputEvent } from "../shared/hidInput";
 import type {
   AdbDevice,
   AppPrefs,
+  AudioAppTarget,
   CaptureSource,
   CastStatus,
   LanCastApi,
+  LanWebReceiverState,
+  MediaDropRequest,
+  NativeCaptureCapabilities,
   PairResult,
   ReceiverDevice,
   RemoteAction,
@@ -12,6 +17,7 @@ import type {
   TrustedReceiver,
   UpdateCheckResult,
   UpdateProgress,
+  VirtualDisplayState,
 } from "../src/types";
 
 let mediaPort: MessagePort | null = null;
@@ -27,6 +33,8 @@ const api: LanCastApi = {
   },
   cast: {
     connect: (request) => ipcRenderer.invoke("cast:connect", request) as Promise<PairResult>,
+    connectExtra: (request) => ipcRenderer.invoke("cast:connectExtra", request) as Promise<PairResult>,
+    disconnectReceiver: (receiverId) => ipcRenderer.invoke("cast:disconnectReceiver", receiverId) as Promise<void>,
     sendPacket: (type, flags, timestampUs, payload) => {
       // Zero-copy MessagePort fast-path for high-rate VIDEO (5) and AUDIO (6) frames.
       if (mediaPort && (type === 5 || type === 6)) {
@@ -49,6 +57,21 @@ const api: LanCastApi = {
       ipcRenderer.on("cast:control", listener);
       return () => ipcRenderer.removeListener("cast:control", listener);
     },
+    onHidInput: (callback) => {
+      const listener = (_event: Electron.IpcRendererEvent, value: HidInputEvent) => callback(value);
+      ipcRenderer.on("cast:hidInput", listener);
+      return () => ipcRenderer.removeListener("cast:hidInput", listener);
+    },
+    setRemoteInputEnabled: (enabled) => ipcRenderer.invoke("cast:setRemoteInputEnabled", enabled) as Promise<void>,
+    simulateHidInput: (event) => ipcRenderer.invoke("cast:simulateHidInput", event) as Promise<void>,
+    sendCecWake: (receiverId) => ipcRenderer.invoke("cast:sendCecWake", receiverId) as Promise<string>,
+    sendClipboard: (text, receiverId) => ipcRenderer.invoke("cast:sendClipboard", text, receiverId) as Promise<string>,
+    dropMedia: (request: MediaDropRequest) => ipcRenderer.invoke("cast:dropMedia", request) as Promise<string>,
+    onClipboardReceived: (callback) => {
+      const listener = (_event: Electron.IpcRendererEvent, value: string) => callback(value);
+      ipcRenderer.on("cast:clipboardReceived", listener);
+      return () => ipcRenderer.removeListener("cast:clipboardReceived", listener);
+    },
     reportState: (state) => ipcRenderer.invoke("cast:reportState", state) as Promise<void>,
     onTrayCommand: (callback) => {
       const listener = (_event: Electron.IpcRendererEvent, value: TrayCommand) => callback(value);
@@ -56,13 +79,28 @@ const api: LanCastApi = {
       return () => ipcRenderer.removeListener("tray:command", listener);
     },
   },
+  wake: {
+    sendWol: (macAddress, host) => ipcRenderer.invoke("wake:sendWol", macAddress, host) as Promise<string>,
+  },
+  virtualDisplay: {
+    getState: () => ipcRenderer.invoke("virtualDisplay:getState") as Promise<VirtualDisplayState>,
+    setExtended: (enabled, width, height, refreshHz) =>
+      ipcRenderer.invoke("virtualDisplay:setExtended", enabled, width, height, refreshHz) as Promise<VirtualDisplayState>,
+  },
+  lanWebReceiver: {
+    getState: () => ipcRenderer.invoke("webReceiver:getState") as Promise<LanWebReceiverState>,
+    setEnabled: (enabled) => ipcRenderer.invoke("webReceiver:setEnabled", enabled) as Promise<LanWebReceiverState>,
+  },
   trust: {
     list: () => ipcRenderer.invoke("trust:list") as Promise<TrustedReceiver[]>,
     forget: (receiverId) => ipcRenderer.invoke("trust:forget", receiverId) as Promise<void>,
     forgetAll: () => ipcRenderer.invoke("trust:forgetAll") as Promise<void>,
   },
   capture: {
-    prepare: (sourceId, systemAudio) => ipcRenderer.invoke("capture:prepare", sourceId, systemAudio) as Promise<void>,
+    prepare: (sourceId, systemAudio, audioRouting) =>
+      ipcRenderer.invoke("capture:prepare", sourceId, systemAudio, audioRouting) as Promise<void>,
+    getCapabilities: () => ipcRenderer.invoke("capture:getCapabilities") as Promise<NativeCaptureCapabilities>,
+    listAudioApps: () => ipcRenderer.invoke("capture:listAudioApps") as Promise<AudioAppTarget[]>,
   },
   discovery: {
     onDevices: (callback) => {

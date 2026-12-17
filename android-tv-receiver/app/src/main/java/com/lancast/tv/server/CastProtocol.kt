@@ -44,6 +44,8 @@ object CastProtocol {
         const val UDP_NACK = 19
         const val HID_INPUT = 20
         const val CEC_WAKE = 21
+        const val CLIPBOARD_SYNC = 22
+        const val MEDIA_DROP = 23
     }
 
     /** A packet as read from the wire; [header] holds the exact header bytes for authenticated decryption. */

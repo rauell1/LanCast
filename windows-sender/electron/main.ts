@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, MessageChannelMain, nativeImage, powerMonitor, safeStorage, session as electronSession, shell, Tray } from "electron";
+import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, MessageChannelMain, nativeImage, powerMonitor, safeStorage, session as electronSession, shell, Tray } from "electron";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -6,9 +6,16 @@ import { CastSession } from "./castSession";
 import { ReceiverDiscovery } from "./discovery";
 import { CaptureSourceController } from "./encoder";
 import { forwardReceiverPort, installReceiverApk, launchReceiver, listAdbDevices, removeReceiverForward } from "./adbBridge";
+import { HidInputRouter } from "./hidInjector";
+import { LanWebReceiverServer } from "./lanWebReceiverServer";
+import { MultiCastManager } from "./multiCastManager";
+import { listAudioAppTargets, probeNativeCaptureCapabilities } from "./nativeCaptureBackend";
 import { TrustStore } from "./trustStore";
 import { checkGitHubRelease, downloadReleaseAsset } from "./updater";
-import type { AppPrefs, CastStatus, TrayCommand } from "../src/types";
+import { VirtualDisplayManager } from "./virtualDisplay";
+import { sendWakeOnLan } from "./wakeOnLan";
+import { encodeHidEvent, type HidInputEvent } from "../shared/hidInput";
+import type { AppPrefs, CastStatus, ConnectedReceiver, MediaDropRequest, TransportMode, TrayCommand } from "../src/types";
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -16,8 +23,16 @@ let isQuitting = false;
 let appPrefs: AppPrefs = { launchOnStartup: false, minimizeToTray: false };
 const discovery = new ReceiverDiscovery();
 const captureController = new CaptureSourceController();
+const multiCast = new MultiCastManager();
+const virtualDisplay = new VirtualDisplayManager();
+const hidRouter = new HidInputRouter((event) => {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("cast:hidInput", event);
+});
+let lanWebReceiver: LanWebReceiverServer;
 let session: CastSession;
 let trustStore: TrustStore;
+const extraStatuses = new Map<string, ConnectedReceiver>();
+let lastPrimaryStatus: CastStatus | null = null;
 const forwardedSerials = new Set<string>();
 let trayState = { casting: false, paused: false, receiverName: null as string | null, paired: false };
 
@@ -79,12 +94,37 @@ function refreshTrayMenu(): void {
 }
 
 function publishStatus(status: CastStatus): void {
-  trayState = { ...trayState, paired: status.paired, receiverName: status.receiverName };
-  if (!status.connected && !status.reconnecting) {
+  lastPrimaryStatus = status;
+  const connectedReceivers: ConnectedReceiver[] = [];
+  if (status.paired && status.receiverId && status.receiverName) {
+    connectedReceivers.push({
+      receiverId: status.receiverId,
+      name: status.receiverName,
+      host: "LAN",
+      port: 8989,
+      latencyMs: status.latencyMs,
+      transport: status.activeTransport ?? "tcp",
+      fecRecovered: status.fecRecovered ?? 0,
+    });
+  }
+  for (const extra of extraStatuses.values()) {
+    if (!connectedReceivers.some((r) => r.receiverId === extra.receiverId)) connectedReceivers.push(extra);
+  }
+  const enriched: CastStatus = { ...status, connectedReceivers };
+  trayState = { ...trayState, paired: enriched.paired, receiverName: enriched.receiverName };
+  if (!enriched.connected && !enriched.reconnecting) {
     trayState = { ...trayState, casting: false, paused: false };
   }
   refreshTrayMenu();
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("cast:status", status);
+  lanWebReceiver?.broadcastStatus({
+    connected: enriched.connected,
+    paired: enriched.paired,
+    receiverName: enriched.receiverName,
+    latencyMs: enriched.latencyMs,
+    transport: enriched.activeTransport ?? "tcp",
+    message: enriched.message,
+  });
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("cast:status", enriched);
 }
 
 function loadAppIcon(): Electron.NativeImage {
@@ -124,7 +164,9 @@ function createWindow(): void {
     port1.on("message", (event) => {
       const msg = event.data as { type?: number; flags?: number; timestampUs?: number; buffer?: ArrayBuffer } | null;
       if (!msg || typeof msg.type !== "number" || typeof msg.flags !== "number" || typeof msg.timestampUs !== "number" || !(msg.buffer instanceof ArrayBuffer)) return;
-      session?.send(msg.type, msg.flags, msg.timestampUs, new Uint8Array(msg.buffer));
+      const payload = new Uint8Array(msg.buffer);
+      if (multiCast.size > 0) multiCast.broadcast(msg.type, msg.flags, msg.timestampUs, payload);
+      else session?.send(msg.type, msg.flags, msg.timestampUs, payload);
     });
     port1.start();
     mainWindow.webContents.postMessage("cast:mediaPort", null, [port2]);
@@ -168,13 +210,126 @@ function registerIpc(): void {
     if (typeof sourceId !== "string" || typeof systemAudio !== "boolean") throw new Error("Invalid capture configuration.");
     captureController.configure(sourceId, systemAudio);
   });
+  ipcMain.handle("capture:getCapabilities", async () => probeNativeCaptureCapabilities());
+  ipcMain.handle("capture:listAudioApps", async () => listAudioAppTargets());
   ipcMain.handle("cast:connect", async (_event, request: unknown) => {
     if (!request || typeof request !== "object") throw new Error("Invalid connection details.");
-    const { host, port, pin, remember } = request as Record<string, unknown>;
+    const { host, port, pin, remember, transport, mac, autoWake } = request as Record<string, unknown>;
     if (typeof host !== "string" || typeof port !== "number" || (pin !== undefined && typeof pin !== "string") || typeof remember !== "boolean") {
       throw new Error("Invalid connection details.");
     }
-    return session.connect({ host, port, pin: pin || undefined, remember, autoReconnect: true });
+    if (autoWake === true && typeof mac === "string" && mac.trim()) {
+      await sendWakeOnLan(mac).catch(() => undefined);
+    }
+    const result = await session.connect({
+      host,
+      port,
+      pin: pin || undefined,
+      remember,
+      autoReconnect: true,
+      transport: transport === "tcp" || transport === "udp-fec" || transport === "auto" ? (transport as TransportMode) : "auto",
+    });
+    multiCast.add(result.receiverId, session);
+    if (autoWake === true) session.sendCecWake();
+    return result;
+  });
+  ipcMain.handle("cast:connectExtra", async (_event, request: unknown) => {
+    if (!request || typeof request !== "object") throw new Error("Invalid connection details.");
+    const { host, port, pin, remember, transport } = request as Record<string, unknown>;
+    if (typeof host !== "string" || typeof port !== "number" || (pin !== undefined && typeof pin !== "string") || typeof remember !== "boolean") {
+      throw new Error("Invalid connection details.");
+    }
+    const result = await multiCast.connectExtra(
+      () => new CastSession(
+        (st) => {
+          if (st.paired && st.receiverId && st.receiverName) {
+            extraStatuses.set(st.receiverId, {
+              receiverId: st.receiverId,
+              name: st.receiverName,
+              host,
+              port,
+              latencyMs: st.latencyMs,
+              transport: st.activeTransport ?? "tcp",
+              fecRecovered: st.fecRecovered ?? 0,
+            });
+          } else if (st.receiverId) {
+            extraStatuses.delete(st.receiverId);
+          }
+          if (lastPrimaryStatus) publishStatus(lastPrimaryStatus);
+        },
+        trustStore,
+        (action) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("cast:control", action); },
+        undefined,
+        (payload) => { hidRouter.ingestPacket(payload); },
+      ),
+      {
+        host,
+        port,
+        pin: pin || undefined,
+        remember,
+        autoReconnect: true,
+        transport: transport === "tcp" || transport === "udp-fec" || transport === "auto" ? (transport as TransportMode) : "auto",
+      },
+    );
+    extraStatuses.set(result.receiverId, {
+      receiverId: result.receiverId,
+      name: result.receiverName,
+      host,
+      port,
+      latencyMs: null,
+      transport: result.transport ?? "tcp",
+      fecRecovered: 0,
+    });
+    if (lastPrimaryStatus) publishStatus(lastPrimaryStatus);
+    return result;
+  });
+  ipcMain.handle("cast:disconnectReceiver", async (_event, receiverId: unknown) => {
+    if (typeof receiverId !== "string") return;
+    if (lastPrimaryStatus?.receiverId === receiverId) {
+      await session.disconnect();
+      multiCast.remove(receiverId);
+      return;
+    }
+    multiCast.remove(receiverId);
+    extraStatuses.delete(receiverId);
+    if (lastPrimaryStatus) publishStatus(lastPrimaryStatus);
+  });
+  ipcMain.handle("cast:setRemoteInputEnabled", async (_event, enabled: unknown) => {
+    hidRouter.setEnabled(Boolean(enabled));
+  });
+  ipcMain.handle("cast:simulateHidInput", async (_event, event: unknown) => {
+    if (!event || typeof event !== "object") return;
+    hidRouter.ingestPacket(encodeHidEvent(event as HidInputEvent));
+  });
+  ipcMain.handle("cast:sendCecWake", async () => {
+    const ok = session.sendCecWake();
+    return ok ? "Sent HDMI-CEC One-Touch Play wake packet to TV." : "Connect to a TV first to send HDMI-CEC wake.";
+  });
+  ipcMain.handle("cast:sendClipboard", async (_event, text: unknown) => {
+    if (typeof text !== "string" || !text.trim()) throw new Error("Enter text to sync to your TV clipboard.");
+    const ok = session.sendClipboardSync(text);
+    if (!ok) throw new Error("Connect to a TV before syncing clipboard text.");
+    return `Synced ${text.length} characters to TV clipboard (AES-256-GCM encrypted).`;
+  });
+  ipcMain.handle("cast:dropMedia", async (_event, request: unknown) => {
+    if (!request || typeof request !== "object") throw new Error("Invalid media drop payload.");
+    const drop = request as MediaDropRequest;
+    const ok = session.sendMediaDrop(drop);
+    if (!ok) throw new Error("Connect to a TV before dropping files or APKs.");
+    return `Queued ${drop.kind.toUpperCase()} "${drop.fileName}" over encrypted LAN channel.`;
+  });
+  ipcMain.handle("wake:sendWol", async (_event, macAddress: unknown, host: unknown) => {
+    if (typeof macAddress !== "string") throw new Error("Enter a valid MAC address.");
+    await sendWakeOnLan(macAddress, typeof host === "string" && host.trim() ? host.trim() : "255.255.255.255");
+    return `Sent 102-byte Wake-on-LAN magic packet to ${macAddress}.`;
+  });
+  ipcMain.handle("virtualDisplay:getState", async () => virtualDisplay.getState());
+  ipcMain.handle("virtualDisplay:setExtended", async (_event, enabled: unknown, width: unknown, height: unknown, refreshHz: unknown) => {
+    return virtualDisplay.setExtended(Boolean(enabled), Number(width) || 1920, Number(height) || 1080, Number(refreshHz) || 60);
+  });
+  ipcMain.handle("webReceiver:getState", async () => lanWebReceiver.getState());
+  ipcMain.handle("webReceiver:setEnabled", async (_event, enabled: unknown) => {
+    return enabled ? lanWebReceiver.start() : lanWebReceiver.stop();
   });
   ipcMain.handle("cast:reportState", async (_event, state: unknown) => {
     if (!state || typeof state !== "object") return;
@@ -191,9 +346,14 @@ function registerIpc(): void {
   ipcMain.handle("trust:forgetAll", async () => { trustStore.forgetAll(); });
   ipcMain.handle("cast:sendPacket", async (_event, type: unknown, flags: unknown, timestamp: unknown, payload: unknown) => {
     if (typeof type !== "number" || typeof flags !== "number" || typeof timestamp !== "number" || !(payload instanceof Uint8Array)) return false;
+    if (multiCast.size > 0) return multiCast.broadcast(type, flags, timestamp, payload);
     return session.send(type, flags, timestamp, payload);
   });
-  ipcMain.handle("cast:disconnect", async () => { await session.disconnect(); });
+  ipcMain.handle("cast:disconnect", async () => {
+    extraStatuses.clear();
+    await multiCast.disconnectAll();
+    await session.disconnect();
+  });
   ipcMain.handle("discovery:scan", async (_event, knownHosts: unknown) => {
     const hosts = Array.isArray(knownHosts) ? knownHosts.filter((h): h is string => typeof h === "string") : [];
     return discovery.scanLan(hosts);
@@ -292,7 +452,26 @@ app.whenReady().then(() => {
     (status) => publishStatus(status),
     trustStore,
     (action) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("cast:control", action); },
+    undefined,
+    (payload) => { hidRouter.ingestPacket(payload); },
   );
+  lanWebReceiver = new LanWebReceiverServer({
+    onHidPacket: (payload) => { hidRouter.ingestPacket(payload); },
+    onControl: (action) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("cast:control", action); },
+    onClipboard: (text) => {
+      try { clipboard.writeText(text); } catch { /* Ignore */ }
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("cast:clipboardReceived", text);
+    },
+    getStatusSnapshot: () => ({
+      connected: lastPrimaryStatus?.connected ?? false,
+      paired: lastPrimaryStatus?.paired ?? false,
+      receiverName: lastPrimaryStatus?.receiverName ?? null,
+      latencyMs: lastPrimaryStatus?.latencyMs ?? null,
+      transport: lastPrimaryStatus?.activeTransport ?? "tcp",
+      message: lastPrimaryStatus?.message ?? "Ready on LAN",
+    }),
+  });
+  void virtualDisplay.detectDriver();
   registerIpc();
   // Install the local capture broker used by getDisplayMedia in the renderer.
   electronSession.defaultSession.setDisplayMediaRequestHandler((_request, callback) => {
@@ -328,6 +507,8 @@ app.on("before-quit", () => {
   isQuitting = true;
   globalShortcut.unregisterAll();
   discovery.stop();
+  void lanWebReceiver?.stop();
+  void multiCast.disconnectAll();
   void session?.disconnect();
   for (const serial of forwardedSerials) void removeReceiverForward(serial);
 });

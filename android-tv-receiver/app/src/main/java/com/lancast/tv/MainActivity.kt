@@ -1,5 +1,7 @@
 package com.lancast.tv
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
@@ -9,7 +11,11 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.Surface
+import java.nio.ByteBuffer
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
@@ -151,15 +157,23 @@ class MainActivity : ComponentActivity() {
                 val fps = config.optInt("fps", 60)
                 val codec = config.optString("videoCodec", "h264")
                 val audioCodec = config.optString("audioCodec", AudioStreamPlayer.CODEC_PCM)
+                val audioChannels = config.optInt("audioChannels", 2)
+                val hdr10 = config.optBoolean("hdr10", false)
+                val lowLatency = config.optBoolean("lowLatency", true)
                 val label = when (codec) {
-                    "av1" -> "AV1"
-                    "h265" -> "H.265"
+                    "av1" -> if (hdr10) "AV1 HDR10" else "AV1"
+                    "h265" -> if (hdr10) "H.265 HDR10" else "H.265"
                     else -> "H.264"
                 }
+                val chLabel = when (audioChannels) {
+                    8 -> " 7.1"
+                    6 -> " 5.1"
+                    else -> ""
+                }
                 val aLabel = when (audioCodec) {
-                    AudioStreamPlayer.CODEC_OPUS -> "Opus"
-                    AudioStreamPlayer.CODEC_PCM24 -> "PCM 24-bit"
-                    else -> "PCM"
+                    AudioStreamPlayer.CODEC_OPUS -> "Opus$chLabel"
+                    AudioStreamPlayer.CODEC_PCM24 -> "PCM 24-bit$chLabel"
+                    else -> "PCM$chLabel"
                 }
                 runOnUiThread {
                     matchDisplayRefreshRate(fps)
@@ -172,10 +186,10 @@ class MainActivity : ComponentActivity() {
                         status = "Receiving ${width}x$height $label @ ${fps}Hz · $aLabel"
                     )
                 }
-                videoDecoder.configure(width, height, codec, fps)
+                videoDecoder.configure(width, height, codec, fps, hdr10)
                 try {
                     audioPlayer.setSyncOffsetMs(uiState.syncOffsetMs)
-                    audioPlayer.start(audioCodec)
+                    audioPlayer.start(audioCodec, lowLatency, audioChannels)
                 } catch (e: Exception) {
                     runOnUiThread { uiState = uiState.copy(status = "Video connected; audio unavailable: ${e.message ?: "AudioTrack error"}") }
                 }
@@ -218,6 +232,21 @@ class MainActivity : ComponentActivity() {
                     .put("audioBufferMs", audioPlayer.bufferedMs)
                     .put("audioUnderruns", audioPlayer.underrunCount)
                     .put("droppedFrames", videoDecoder.droppedFrames)
+            },
+            onClipboardSync = { text ->
+                runOnUiThread {
+                    try {
+                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        cm?.setPrimaryClip(ClipData.newPlainText("LanCast Clipboard", text))
+                    } catch (_: Exception) { }
+                    uiState = uiState.copy(status = "Clipboard synced (${text.length} chars)")
+                }
+            },
+            onMediaDrop = { fileName, kind, sizeBytes ->
+                runOnUiThread {
+                    val kb = (sizeBytes / 1024L).coerceAtLeast(1L)
+                    uiState = uiState.copy(status = "Received $kind drop: $fileName ($kb KB)")
+                }
             }
         )
         broadcaster = NsdBroadcaster(this, receiverId, deviceNameProvider = { uiState.deviceName }) { message ->
@@ -425,6 +454,62 @@ class MainActivity : ComponentActivity() {
                 receiver.sendControl("mute-toggle")
             }
         }
+    }
+
+    /** Forwards Bluetooth gamepad analog sticks & triggers as Protocol v3 HID_INPUT packets. */
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (uiState.connected && ::receiver.isInitialized && (event.source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK) {
+            val lx = (event.getAxisValue(MotionEvent.AXIS_X) * 32767f).toInt().coerceIn(-32768, 32767)
+            val ly = (event.getAxisValue(MotionEvent.AXIS_Y) * 32767f).toInt().coerceIn(-32768, 32767)
+            val rx = (event.getAxisValue(MotionEvent.AXIS_Z) * 32767f).toInt().coerceIn(-32768, 32767)
+            val ry = (event.getAxisValue(MotionEvent.AXIS_RZ) * 32767f).toInt().coerceIn(-32768, 32767)
+            val lt = (event.getAxisValue(MotionEvent.AXIS_LTRIGGER) * 255f).toInt().coerceIn(0, 255)
+            val rt = (event.getAxisValue(MotionEvent.AXIS_RTRIGGER) * 255f).toInt().coerceIn(0, 255)
+            val payload = ByteBuffer.allocate(14)
+                .put(1) // HID_KIND_GAMEPAD
+                .put(0) // padIndex 0
+                .putShort(0) // buttonsMask
+                .putShort(lx.toShort())
+                .putShort(ly.toShort())
+                .putShort(rx.toShort())
+                .putShort(ry.toShort())
+                .put(lt.toByte())
+                .put(rt.toByte())
+                .array()
+            receiver.sendHidInput(payload)
+            return true
+        }
+        return super.dispatchGenericMotionEvent(event)
+    }
+
+    /** Forwards Bluetooth gamepad buttons to the PC while keeping TV D-pad remote controls local. */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (uiState.connected && ::receiver.isInitialized && (event.source and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD) {
+            val bit = when (event.keyCode) {
+                KeyEvent.KEYCODE_BUTTON_A -> 1 shl 0
+                KeyEvent.KEYCODE_BUTTON_B -> 1 shl 1
+                KeyEvent.KEYCODE_BUTTON_X -> 1 shl 2
+                KeyEvent.KEYCODE_BUTTON_Y -> 1 shl 3
+                KeyEvent.KEYCODE_BUTTON_L1 -> 1 shl 4
+                KeyEvent.KEYCODE_BUTTON_R1 -> 1 shl 5
+                KeyEvent.KEYCODE_BUTTON_SELECT -> 1 shl 6
+                KeyEvent.KEYCODE_BUTTON_START -> 1 shl 7
+                else -> 0
+            }
+            if (bit != 0) {
+                val buttons = if (event.action == KeyEvent.ACTION_DOWN) bit else 0
+                val payload = ByteBuffer.allocate(14)
+                    .put(1)
+                    .put(0)
+                    .putShort(buttons.toShort())
+                    .putShort(0).putShort(0).putShort(0).putShort(0)
+                    .put(0).put(0)
+                    .array()
+                receiver.sendHidInput(payload)
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onDestroy() {

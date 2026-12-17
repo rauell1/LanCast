@@ -44,6 +44,8 @@ export const MESSAGE = {
   UDP_NACK: 19,
   HID_INPUT: 20,
   CEC_WAKE: 21,
+  CLIPBOARD_SYNC: 22,
+  MEDIA_DROP: 23,
 } as const;
 
 export const PROTOCOL_FEATURES = [
@@ -51,12 +53,15 @@ export const PROTOCOL_FEATURES = [
   "udp-media",
   "fec",
   "input-hid",
+  "gamepad",
   "hdr10",
   "surround-51",
   "surround-71",
   "cec-wake",
   "qr-pair",
   "multi-tv",
+  "clipboard",
+  "media-drop",
 ] as const;
 export type ProtocolFeature = (typeof PROTOCOL_FEATURES)[number];
 

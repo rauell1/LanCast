@@ -1,0 +1,43 @@
+{
+  "version": 3,
+  "description": "Shared Protocol v3 cross-platform vectors for Windows/Desktop sender and Android TV receiver.",
+  "udpShard": {
+    "seq": 42,
+    "frameId": 7,
+    "shardIndex": 1,
+    "shardCount": 4,
+    "fecBlockId": 0,
+    "fecBlockSize": 4,
+    "flags": 1,
+    "timestampUs": 1234567,
+    "payloadHex": "0000000167640028",
+    "encodedHex": "4c4355330000002a000000070001000400000401000000000012d6870000000167640028"
+  },
+  "fecParity": {
+    "frameHex": "030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bc",
+    "mtuPayload": 20,
+    "fecGroupSize": 4,
+    "shardCount": 4,
+    "parityPayloadHex": "030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bc"
+  },
+  "hidEvents": {
+    "gamepadHex": "010000154000e000c0017fff80ff",
+    "mouseHex": "0201000efff70002",
+    "keyHex": "030102044b657941"
+  },
+  "qrPairing": {
+    "host": "192.168.1.45",
+    "port": 8989,
+    "udpPort": 8990,
+    "pin": "4829",
+    "name": "Living Room TV",
+    "uri": "lancast://pair?v=3&ip=192.168.1.45&port=8989&udp=8990&pin=4829&name=Living+Room+TV",
+    "matrixSize": 25,
+    "matrixRow0": "1111111010100000101111111",
+    "matrixRow12": "0101101101110100011000111"
+  },
+  "wakeOnLan": {
+    "mac": "A4:7C:F2:19:88:01",
+    "packetHex": "ffffffffffffa47cf2198801a47cf2198801a47cf2198801a47cf2198801a47cf2198801a47cf2198801a47cf2198801a47cf2198801a47cf2198801a47cf2198801a47cf2198801a47cf2198801a47cf2198801a47cf2198801a47cf2198801a47cf2198801"
+  }
+}

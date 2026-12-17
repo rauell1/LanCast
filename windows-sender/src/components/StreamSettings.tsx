@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type {
   AppPrefs,
+  AudioAppTarget,
   AudioChannels,
   AudioCodecName,
   AudioCodecPreference,
@@ -8,6 +9,7 @@ import type {
   CaptureFps,
   CodecPreference,
   HdrMode,
+  NativeCaptureCapabilities,
   StreamSettings,
   TransportMode,
   VideoCodecName,
@@ -23,6 +25,9 @@ interface Props {
   pairedTvName?: string | null;
   appPrefs?: AppPrefs;
   onAppPrefsChange?: (patch: Partial<AppPrefs>) => void;
+  nativeCapabilities?: NativeCaptureCapabilities | null;
+  audioApps?: AudioAppTarget[];
+  activeAutoProfile?: string | null;
 }
 
 const presets: Array<{ id: string; label: string; detail: string; patch: Partial<StreamSettings> }> = [
@@ -89,9 +94,13 @@ export function StreamSettingsPanel({
   pairedTvName = null,
   appPrefs,
   onAppPrefsChange,
+  nativeCapabilities = null,
+  audioApps = [],
+  activeAutoProfile = null,
 }: Props) {
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [advancedTab, setAdvancedTab] = useState<"video" | "audio" | "system">("video");
+  const [selectedAudioApp, setSelectedAudioApp] = useState("system");
   const set = (change: Partial<StreamSettings>) => onChange({ ...settings, ...change });
   const codecNames = receiverCodecs.map((codec) => codec === "av1" ? "AV1" : codec === "h265" ? "H.265" : "H.264").join(", ");
   const isPresetActive = (patch: Partial<StreamSettings>) =>
@@ -155,6 +164,25 @@ export function StreamSettingsPanel({
         </div>
         <span className="switch">
           <input type="checkbox" checked={settings.autoStart} onChange={(event) => set({ autoStart: event.target.checked })} />
+          <span className="switch-track" />
+        </span>
+      </label>
+
+      <label className="toggle-row compact-toggle">
+        <div className="toggle-copy">
+          <strong>Auto-switch profiles by app</strong>
+          <span>
+            {activeAutoProfile
+              ? `Active match: ${activeAutoProfile}`
+              : "Switch Gaming 120Hz, Cinema HDR10, or Office automatically"}
+          </span>
+        </div>
+        <span className="switch">
+          <input
+            type="checkbox"
+            checked={settings.autoSwitchProfiles ?? true}
+            onChange={(event) => set({ autoSwitchProfiles: event.target.checked })}
+          />
           <span className="switch-track" />
         </span>
       </label>
@@ -296,6 +324,28 @@ export function StreamSettingsPanel({
                 </div>
               </div>
 
+              {audioApps.length > 0 && (
+                <div className="setting-block">
+                  <div className="subheading">
+                    <span>Per-app loopback source</span>
+                    <span className="muted-meta">{nativeCapabilities?.audioBackend ?? "WASAPI Process Loopback"}</span>
+                  </div>
+                  <select
+                    className="native-select"
+                    value={selectedAudioApp}
+                    onChange={(e) => {
+                      setSelectedAudioApp(e.target.value);
+                      set({ audioRouting: e.target.value === "system" ? "system" : "app-only", systemAudio: true });
+                    }}
+                    aria-label="Per-app audio loopback target"
+                  >
+                    {audioApps.map((appItem) => (
+                      <option key={appItem.id} value={appItem.id}>{appItem.name}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               <label className="toggle-row compact-toggle">
                 <div className="toggle-copy">
                   <strong>TV remote mute control</strong>
@@ -357,6 +407,33 @@ export function StreamSettingsPanel({
                     <span className="switch"><input type="checkbox" checked={appPrefs.minimizeToTray} onChange={(event) => onAppPrefsChange({ minimizeToTray: event.target.checked })} /><span className="switch-track" /></span>
                   </label>
                 </>
+              )}
+              {nativeCapabilities && (
+                <div className="native-cap-card" aria-label="Native OS capture and driver status">
+                  <div className="subheading" style={{ marginBottom: 6 }}>
+                    <span>Native OS backends &amp; drivers</span>
+                    <span className="muted-meta mono-num">{nativeCapabilities.platform}</span>
+                  </div>
+                  <div className="stat-row">
+                    <span>Capture engine</span>
+                    <strong>{nativeCapabilities.videoBackend}</strong>
+                  </div>
+                  <div className="stat-row">
+                    <span>Audio loopback</span>
+                    <strong>{nativeCapabilities.audioBackend}</strong>
+                  </div>
+                  <div className="stat-row">
+                    <span>Virtual display IDD</span>
+                    <strong>{nativeCapabilities.virtualDisplayDriver.installed ? nativeCapabilities.virtualDisplayDriver.driverName : "Setup needed"}</strong>
+                  </div>
+                  <div className="stat-row">
+                    <span>Gamepad passthrough</span>
+                    <strong>{nativeCapabilities.gamepadBackend.installed ? nativeCapabilities.gamepadBackend.driverName : "Setup needed"}</strong>
+                  </div>
+                  <p className="muted-meta" style={{ margin: "6px 0 0" }}>
+                    {nativeCapabilities.gamepadBackend.setupHint}
+                  </p>
+                </div>
               )}
             </div>
           )}

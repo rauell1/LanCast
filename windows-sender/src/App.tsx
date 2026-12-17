@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { matchAutoProfile } from "../shared/autoProfiles";
 import { describeHidEvent, type HidInputEvent } from "../shared/hidInput";
 import { parsePairingUri } from "../shared/qrPairing";
 import { formatElapsedDuration } from "./commandPaletteUtils";
 import { CommandPalette, type ExecutableCommand } from "./components/CommandPalette";
 import { DeviceScanner, type LastTarget } from "./components/DeviceScanner";
 import { DrmTroubleshooter } from "./components/DrmTroubleshooter";
+import { LanToolsDrawer } from "./components/LanToolsDrawer";
 import { SourcePicker } from "./components/SourcePicker";
 import { StreamSettingsPanel } from "./components/StreamSettings";
 import { TelemetryChart, type TelemetryPoint } from "./components/TelemetryChart";
@@ -18,13 +20,18 @@ import {
   VIRTUAL_DISPLAY_SOURCE_ID,
   type AdbDevice,
   type AppPrefs,
+  type AudioAppTarget,
   type AudioChannels,
   type AudioRoutingMode,
   type CaptureEngine,
   CaptureResolution,
   CaptureSource,
   CastStatus,
+  type ClipboardHistoryEntry,
   type HdrMode,
+  type LanWebReceiverState,
+  type MediaDropRequest,
+  type NativeCaptureCapabilities,
   ReceiverDevice,
   RemoteAction,
   StreamSettings,
@@ -59,6 +66,7 @@ const initialSettings: StreamSettings = {
   allowRemoteMute: true,
   allowRemoteInput: false,
   autoWakeTv: true,
+  autoSwitchProfiles: true,
 };
 
 const initialStatus: CastStatus = {
@@ -154,6 +162,7 @@ function loadSavedSettings(): StreamSettings {
       allowRemoteMute: typeof parsed.allowRemoteMute === "boolean" ? parsed.allowRemoteMute : true,
       allowRemoteInput: typeof parsed.allowRemoteInput === "boolean" ? parsed.allowRemoteInput : false,
       autoWakeTv: typeof parsed.autoWakeTv === "boolean" ? parsed.autoWakeTv : true,
+      autoSwitchProfiles: typeof parsed.autoSwitchProfiles === "boolean" ? parsed.autoSwitchProfiles : true,
     };
   } catch {
     return initialSettings;
@@ -211,9 +220,15 @@ export default function App() {
   const [testingNetwork, setTestingNetwork] = useState(false);
   const [networkAdvice, setNetworkAdvice] = useState<{ label: string; summary: string; patch: Partial<StreamSettings> } | null>(null);
   const [showDrmHelp, setShowDrmHelp] = useState(false);
+  const [showLanTools, setShowLanTools] = useState(false);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [lanServer, setLanServer] = useState<LanWebReceiverState | null>(null);
+  const [nativeCapabilities, setNativeCapabilities] = useState<NativeCaptureCapabilities | null>(null);
+  const [audioApps, setAudioApps] = useState<AudioAppTarget[]>([]);
+  const [clipboardHistory, setClipboardHistory] = useState<ClipboardHistoryEntry[]>([]);
+  const [activeAutoProfile, setActiveAutoProfile] = useState<string | null>(null);
 
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const captureRef = useRef<CaptureSession | null>(null);
@@ -469,9 +484,19 @@ export default function App() {
     const stopPowerState = window.lancast.system.onPowerState((battery) => {
       setOnBattery(battery);
     });
+    const stopClipboard = window.lancast.cast.onClipboardReceived?.((text) => {
+      setClipboardHistory((prev) => [
+        { id: `${Date.now()}-${Math.random()}`, text, direction: "received", timestamp: Date.now() },
+        ...prev.slice(0, 7),
+      ]);
+      setNotice("Received clipboard text over encrypted LAN.");
+    });
     void window.lancast.system.getPowerState().then((battery) => setOnBattery(battery)).catch(() => undefined);
     void window.lancast.system.getAppPrefs().then((prefs) => setAppPrefs(prefs)).catch(() => undefined);
     void window.lancast.virtualDisplay?.getState().then((state) => setVirtualDisplay(state)).catch(() => undefined);
+    void window.lancast.lanWebReceiver?.getState().then((state) => setLanServer(state)).catch(() => undefined);
+    void window.lancast.capture.getCapabilities?.().then((caps) => setNativeCapabilities(caps)).catch(() => undefined);
+    void window.lancast.capture.listAudioApps?.().then((apps) => setAudioApps(apps)).catch(() => undefined);
     void refreshSources();
     void refreshAdb();
     void refreshTrusted();
@@ -482,7 +507,7 @@ export default function App() {
     void window.lancast.system.checkForUpdates()
       .then((result) => { if (result.updateAvailable) setUpdateResult(result); })
       .catch(() => undefined);
-    return () => { stopStatus(); stopDiscovery(); stopControl(); stopHid?.(); stopTray(); stopUpdateProgress(); stopPowerState(); };
+    return () => { stopStatus(); stopDiscovery(); stopControl(); stopHid?.(); stopTray(); stopUpdateProgress(); stopPowerState(); stopClipboard?.(); };
   }, [refreshSources, refreshAdb, refreshTrusted, handleRemote, togglePause, stopCasting]);
 
   // Smooth live audio meter while casting (only triggers React state update when level moves meaningfully).
@@ -593,8 +618,65 @@ export default function App() {
   const onSelectSource = (id: string) => {
     setCaptureReady(false);
     setSelectedSourceId(id);
+    let effectiveSettings = settingsRef.current;
+    if (effectiveSettings.autoSwitchProfiles ?? true) {
+      const source = sources.find((s) => s.id === id);
+      if (source) {
+        const matched = matchAutoProfile(source, effectiveSettings.allow4k);
+        if (matched) {
+          effectiveSettings = { ...effectiveSettings, ...matched.patch };
+          setSettings(effectiveSettings);
+          setActiveAutoProfile(matched.label);
+          setNotice(`Auto-profile applied: ${matched.label} (${matched.reason})`);
+        } else {
+          setActiveAutoProfile(null);
+        }
+      }
+    } else {
+      setActiveAutoProfile(null);
+    }
     if (captureRef.current && id) {
-      void hotSwapCapture(id, settingsRef.current);
+      void hotSwapCapture(id, effectiveSettings);
+    }
+  };
+
+  const handleToggleLanServer = async (enabled: boolean) => {
+    if (!window.lancast.lanWebReceiver) {
+      setNotice("LAN Web Receiver server is unavailable in this host.");
+      return;
+    }
+    try {
+      const next = await window.lancast.lanWebReceiver.setEnabled(enabled);
+      setLanServer(next);
+      setNotice(
+        next.running
+          ? `LAN Web Receiver & Phone Remote listening on ${next.phoneRemoteUrl}`
+          : "LAN Web Receiver & Phone Remote server stopped.",
+      );
+    } catch (error) {
+      setNotice(`LAN server error: ${messageOf(error)}`);
+    }
+  };
+
+  const handleSendClipboard = async (text: string) => {
+    try {
+      const message = (await window.lancast.cast.sendClipboard?.(text)) ?? "Clipboard sent.";
+      setClipboardHistory((prev) => [
+        { id: `${Date.now()}-${Math.random()}`, text, direction: "sent", timestamp: Date.now() },
+        ...prev.slice(0, 7),
+      ]);
+      setNotice(message);
+    } catch (error) {
+      setNotice(`Clipboard sync failed: ${messageOf(error)}`);
+    }
+  };
+
+  const handleDropMedia = async (request: MediaDropRequest) => {
+    try {
+      const message = (await window.lancast.cast.dropMedia?.(request)) ?? `Beamed ${request.fileName}.`;
+      setNotice(message);
+    } catch (error) {
+      setNotice(`Media drop failed: ${messageOf(error)}`);
     }
   };
 
@@ -636,6 +718,7 @@ export default function App() {
     port: number,
     overrides?: { pin?: string; mac?: string },
   ) => {
+    userStoppedRef.current = false;
     setBusy(true);
     setNotice("");
     try {
@@ -672,7 +755,7 @@ export default function App() {
     await connectToHost(payload.host, payload.port, { pin: payload.pin, mac: payload.mac });
   };
 
-  const handleConnectExtra = async (device: ReceiverDevice) => {
+  const handleConnectExtra = async (device: ReceiverDevice, pinOverride?: string) => {
     if (!window.lancast.cast.connectExtra) {
       setNotice("Multi-TV broadcast is not available in this host.");
       return;
@@ -683,7 +766,7 @@ export default function App() {
       const result = await window.lancast.cast.connectExtra({
         host: device.ip,
         port: device.port,
-        pin: pin || undefined,
+        pin: (pinOverride ?? pin) || undefined,
         remember,
         transport: settingsRef.current.transport ?? "auto",
         mac: device.mac,
@@ -697,11 +780,12 @@ export default function App() {
   };
 
   const handleDisconnectReceiver = async (receiverId: string) => {
-    if (window.lancast.cast.disconnectReceiver) {
-      await window.lancast.cast.disconnectReceiver(receiverId).catch(() => undefined);
-    } else {
+    const activeCount = statusRef.current.connectedReceivers?.length ?? 0;
+    if (activeCount <= 1 || !window.lancast.cast.disconnectReceiver) {
       await stopCasting();
+      return;
     }
+    await window.lancast.cast.disconnectReceiver(receiverId).catch(() => undefined);
   };
 
   const handleWakeDevice = async (device: ReceiverDevice) => {
@@ -1096,7 +1180,26 @@ export default function App() {
         run: () => {
           setAppMode(appMode === "receiver" ? "sender" : "receiver");
           setShowDrmHelp(false);
+          setShowLanTools(false);
         },
+      },
+      {
+        id: "toggle-lan-tools",
+        label: showLanTools ? "Close Phone Remote, Clipboard & Media Drop" : "Open Phone Remote, Clipboard & Media Drop",
+        category: "Navigation",
+        keywords: "phone remote qr clipboard drop apk lan server",
+        run: () => {
+          setAppMode("sender");
+          setShowDrmHelp(false);
+          setShowLanTools((open) => !open);
+        },
+      },
+      {
+        id: "toggle-lan-server",
+        label: lanServer?.running ? "Stop LAN Web Receiver server" : "Start LAN Web Receiver server",
+        category: "Connection",
+        keywords: "http server port 8991 phone remote qr",
+        run: () => void handleToggleLanServer(!(lanServer?.running ?? false)),
       },
       {
         id: "toggle-drm",
@@ -1105,6 +1208,7 @@ export default function App() {
         keywords: "black screen netflix hdcp drm help",
         run: () => {
           setAppMode("sender");
+          setShowLanTools(false);
           setShowDrmHelp((open) => !open);
         },
       },
@@ -1130,11 +1234,13 @@ export default function App() {
       beginCasting,
       captureReady,
       casting,
+      lanServer?.running,
       paused,
       requestKeyframe,
       selectedSourceId,
       settings.audioRouting,
       showDrmHelp,
+      showLanTools,
       status.connected,
       status.paired,
       status.reconnecting,
@@ -1180,11 +1286,12 @@ export default function App() {
 
         <nav className="nav-links" aria-label="Primary navigation">
           <button
-            className={`nav-link ${appMode === "sender" && !showDrmHelp ? "active" : ""}`}
-            aria-current={appMode === "sender" && !showDrmHelp ? "page" : undefined}
+            className={`nav-link ${appMode === "sender" && !showDrmHelp && !showLanTools ? "active" : ""}`}
+            aria-current={appMode === "sender" && !showDrmHelp && !showLanTools ? "page" : undefined}
             onClick={() => {
               setAppMode("sender");
               setShowDrmHelp(false);
+              setShowLanTools(false);
             }}
           >
             Sender
@@ -1195,15 +1302,28 @@ export default function App() {
             onClick={() => {
               setAppMode("receiver");
               setShowDrmHelp(false);
+              setShowLanTools(false);
             }}
           >
             Web Receiver
+          </button>
+          <button
+            className={`nav-link ${showLanTools ? "active" : ""}`}
+            aria-expanded={showLanTools}
+            onClick={() => {
+              if (appMode !== "sender") setAppMode("sender");
+              setShowDrmHelp(false);
+              setShowLanTools((open) => !open);
+            }}
+          >
+            LAN Tools
           </button>
           <button
             className={`nav-link ${showDrmHelp ? "active" : ""}`}
             aria-expanded={showDrmHelp}
             onClick={() => {
               if (appMode !== "sender") setAppMode("sender");
+              setShowLanTools(false);
               setShowDrmHelp((open) => !open);
             }}
           >
@@ -1310,6 +1430,7 @@ export default function App() {
 
       {appMode === "receiver" ? (
         <WebReceiverView
+          lanServerUrl={lanServer?.running ? lanServer.receiverUrl : null}
           onQuickPairUri={(uri) => void handlePairFromQr(uri)}
           onEmitHid={(event) => {
             if (settings.allowRemoteInput) {
@@ -1344,6 +1465,22 @@ export default function App() {
             </div>
           </section>
 
+          <LanToolsDrawer
+            open={showLanTools}
+            paired={status.paired}
+            pairedTvName={status.paired ? pairedDeviceName : null}
+            lanServer={lanServer}
+            clipboardHistory={clipboardHistory}
+            onClose={() => setShowLanTools(false)}
+            onToggleLanServer={(enabled) => void handleToggleLanServer(enabled)}
+            onSendClipboard={handleSendClipboard}
+            onDropMedia={handleDropMedia}
+            onOpenWebReceiver={() => {
+              setShowLanTools(false);
+              setAppMode("receiver");
+            }}
+          />
+
           <DrmTroubleshooter
             open={showDrmHelp}
             onClose={() => setShowDrmHelp(false)}
@@ -1363,8 +1500,13 @@ export default function App() {
               connected={status.connected}
               paired={status.paired}
               busy={busy}
+              onConnectDevice={(device, pinOverride) => {
+                setSelectedDeviceId(device.id);
+                setManualIp(device.ip);
+                void connectToHost(device.ip, device.port, { pin: pinOverride, mac: device.mac });
+              }}
               onConnectWifi={() => void connectWifi()}
-              onConnectExtra={(device) => void handleConnectExtra(device)}
+              onConnectExtra={(device, pinOverride) => void handleConnectExtra(device, pinOverride)}
               connectedReceivers={status.connectedReceivers ?? []}
               onDisconnectReceiver={(receiverId) => void handleDisconnectReceiver(receiverId)}
               onPairFromQr={(uri) => void handlePairFromQr(uri)}
@@ -1425,6 +1567,9 @@ export default function App() {
                 onAppPrefsChange={(patch) => {
                   void window.lancast.system.setAppPrefs(patch).then((next) => setAppPrefs(next)).catch(() => undefined);
                 }}
+                nativeCapabilities={nativeCapabilities}
+                audioApps={audioApps}
+                activeAutoProfile={activeAutoProfile}
               />
               <div className="live-status panel">
                 <div className="live-status-head">

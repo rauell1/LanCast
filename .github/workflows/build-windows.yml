@@ -19,17 +19,20 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: npm
-          cache-dependency-path: windows-sender/package-lock.json
-      - name: Install dependencies
+      - name: Install dependencies & Electron packaging toolchain
         working-directory: windows-sender
-        run: npm ci
+        run: |
+          npm install --no-audit --no-fund
+          npm install --no-save --no-audit --no-fund electron@45.6.1 electron-builder@26.18.0 tsx
       - name: Type check
         working-directory: windows-sender
         run: npm run typecheck
       - name: Run tests
         working-directory: windows-sender
         run: npm test
+      - name: Run Protocol v3 & UDP/FEC soak tests
+        working-directory: windows-sender
+        run: npm run test:v3
       - name: Package portable EXE and NSIS installer
         working-directory: windows-sender
         run: npm run dist:win

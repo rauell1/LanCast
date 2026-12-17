@@ -6,6 +6,7 @@ import { clampTrackpadDelta } from "../commandPaletteUtils";
 interface Props {
   onQuickPairUri: (uri: string) => void;
   onEmitHid?: (event: HidInputEvent) => void;
+  lanServerUrl?: string | null;
 }
 
 type ScaleMode = "Fit" | "Fill" | "95% Safe";
@@ -16,7 +17,7 @@ const SCALE_MODES: readonly ScaleMode[] = ["Fit", "Fill", "95% Safe"];
  * Renders a 16:9 TV Viewport Stage (Standby QR/PIN + Live Stage with TV HUD & Fullscreen)
  * paired with a live interactive Remote Trackpad, Keyboard Capture, and Gamepad HID bridge.
  */
-export function WebReceiverView({ onQuickPairUri, onEmitHid }: Props) {
+export function WebReceiverView({ onQuickPairUri, onEmitHid, lanServerUrl }: Props) {
   const [receiverName, setReceiverName] = useState("Zero-Install Web Receiver");
   const [pin, setPin] = useState("4829");
   const [copied, setCopied] = useState(false);
@@ -259,7 +260,9 @@ export function WebReceiverView({ onQuickPairUri, onEmitHid }: Props) {
                   {liveStatus.connected ? "Return to Live Stage" : "Preview Live Stage"}
                 </button>
               </div>
-              <p className="fine-print mono-num" style={{ wordBreak: "break-all" }}>{pairingUri}</p>
+              <p className="fine-print mono-num" style={{ wordBreak: "break-all" }}>
+                {lanServerUrl ? `LAN Browser URL: ${lanServerUrl} · ` : ""}{pairingUri}
+              </p>
             </div>
 
             <div className="receiver-qr-panel">

@@ -82,6 +82,54 @@ export interface StreamSettings {
   allowRemoteMute?: boolean;
   allowRemoteInput?: boolean;
   autoWakeTv?: boolean;
+  autoSwitchProfiles?: boolean;
+}
+
+export interface LanWebReceiverState {
+  running: boolean;
+  port: number;
+  hostIp: string;
+  receiverUrl: string;
+  phoneRemoteUrl: string;
+  accessToken: string;
+  connectedClients: number;
+}
+
+export interface NativeCaptureCapabilities {
+  platform: string;
+  videoBackend: string;
+  audioBackend: string;
+  perAppAudioSupported: boolean;
+  virtualDisplayDriver: {
+    installed: boolean;
+    driverName: string;
+    setupHint: string;
+  };
+  gamepadBackend: {
+    driverName: string;
+    installed: boolean;
+    setupHint: string;
+  };
+}
+
+export interface AudioAppTarget {
+  id: string;
+  name: string;
+  category: "system" | "browser" | "media" | "game";
+}
+
+export interface MediaDropRequest {
+  fileName: string;
+  kind: "video" | "image" | "apk" | "link" | "file";
+  sizeBytes: number;
+  receiverId?: string;
+}
+
+export interface ClipboardHistoryEntry {
+  id: string;
+  direction: "sent" | "received";
+  text: string;
+  timestamp: number;
 }
 
 export interface AppPrefs {
@@ -178,6 +226,9 @@ export interface LanCastApi {
     setRemoteInputEnabled?(enabled: boolean): Promise<void>;
     simulateHidInput?(event: HidInputEvent): Promise<void>;
     sendCecWake?(receiverId?: string): Promise<string>;
+    sendClipboard?(text: string, receiverId?: string): Promise<string>;
+    dropMedia?(request: MediaDropRequest): Promise<string>;
+    onClipboardReceived?(callback: (text: string) => void): () => void;
     reportState(state: { casting: boolean; paused: boolean }): Promise<void>;
     onTrayCommand(callback: (command: TrayCommand) => void): () => void;
   };
@@ -188,6 +239,10 @@ export interface LanCastApi {
     getState(): Promise<VirtualDisplayState>;
     setExtended(enabled: boolean, width: number, height: number, refreshHz: number): Promise<VirtualDisplayState>;
   };
+  lanWebReceiver?: {
+    getState(): Promise<LanWebReceiverState>;
+    setEnabled(enabled: boolean): Promise<LanWebReceiverState>;
+  };
   trust: {
     list(): Promise<TrustedReceiver[]>;
     forget(receiverId: string): Promise<void>;
@@ -195,6 +250,8 @@ export interface LanCastApi {
   };
   capture: {
     prepare(sourceId: string, systemAudio: boolean, audioRouting?: AudioRoutingMode): Promise<void>;
+    getCapabilities?(): Promise<NativeCaptureCapabilities>;
+    listAudioApps?(): Promise<AudioAppTarget[]>;
   };
   discovery: {
     onDevices(callback: (devices: ReceiverDevice[]) => void): () => void;

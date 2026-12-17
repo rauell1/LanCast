@@ -39,7 +39,9 @@ class CastReceiverServer(
     private val onStats: (Double, Double) -> Unit,
     private val onLatency: (Double) -> Unit,
     private val onRemoteControl: (String) -> Unit = {},
-    private val receiverTelemetryProvider: () -> JSONObject? = { null }
+    private val receiverTelemetryProvider: () -> JSONObject? = { null },
+    private val onClipboardSync: (String) -> Unit = {},
+    private val onMediaDrop: (String, String, Long) -> Unit = { _, _, _ -> }
 ) {
     private val running = AtomicBoolean(false)
     @Volatile private var serverSocket: ServerSocket? = null
@@ -93,6 +95,18 @@ class CastReceiverServer(
         try {
             session.executor.execute {
                 try { writeSecure(session, CastProtocol.Type.CONTROL, 0, 0, JSONObject().put("action", action).toString().toByteArray(Charsets.UTF_8)) }
+                catch (_: IOException) { }
+            }
+        } catch (_: Exception) { }
+    }
+
+    /** Forwards a binary Protocol v3 HID event (gamepad, keyboard, mouse) over the encrypted channel. */
+    fun sendHidInput(hidPayload: ByteArray) {
+        val session = live ?: return
+        if (hidPayload.isEmpty() || hidPayload.size > 64) return
+        try {
+            session.executor.execute {
+                try { writeSecure(session, CastProtocol.Type.HID_INPUT, 0, SystemClock.elapsedRealtimeNanos() / 1_000L, hidPayload) }
                 catch (_: IOException) { }
             }
         } catch (_: Exception) { }
@@ -239,12 +253,59 @@ class CastReceiverServer(
         var bytes = 0L
         var configured = false
         var activeAudioCodec = "pcm_s16le"
+        var activeAudioChannels = 2
         var fragmentBuffer: java.io.ByteArrayOutputStream? = null
         var expectedFragmentIndex = 0
         var expectedFragmentCount = 0
         var fragmentTimestampUs = 0L
         var fragmentFlags = 0
         var startedAt = System.nanoTime()
+
+        // Start Protocol v3 encrypted UDP media receiver with XOR-FEC recovery + NACK reporting.
+        var udpReceiver: UdpMediaReceiver? = null
+        if (session.protocolVersion >= CastProtocol.VERSION && session.senderToReceiverKey.size == 32 && session.senderToReceiverNonce.size == 4) {
+            try {
+                val udp = UdpMediaReceiver(
+                    key = session.senderToReceiverKey,
+                    noncePrefix = session.senderToReceiverNonce,
+                    onVideo = { data, ptsUs, isKey ->
+                        if (configured) {
+                            onVideo(data, ptsUs, isKey)
+                            frames += 1
+                            bytes += data.size
+                        }
+                    },
+                    onAudio = { data, ptsUs ->
+                        if (configured) {
+                            onAudio(data, ptsUs)
+                            bytes += data.size
+                        }
+                    },
+                    onNack = { missingSeqs ->
+                        try {
+                            val seqArray = org.json.JSONArray()
+                            missingSeqs.forEach { seqArray.put(it) }
+                            val payload = JSONObject().put("seqs", seqArray).toString().toByteArray(Charsets.UTF_8)
+                            pinger.execute {
+                                try { if (!socket.isClosed) writeSecure(liveSession, CastProtocol.Type.UDP_NACK, 0, 0, payload) }
+                                catch (_: IOException) { }
+                            }
+                        } catch (_: Exception) { }
+                    }
+                )
+                val boundUdpPort = udp.start(UDP_PORT)
+                udpReceiver = udp
+                val negPayload = JSONObject()
+                    .put("udpPort", boundUdpPort)
+                    .put("fecGroupSize", 4)
+                    .toString()
+                    .toByteArray(Charsets.UTF_8)
+                writeSecure(liveSession, CastProtocol.Type.UDP_NEGOTIATE, 0, 0, negPayload)
+            } catch (_: Exception) {
+                udpReceiver?.stop()
+                udpReceiver = null
+            }
+        }
         try {
             while (running.get() && !socket.isClosed) {
                 val sealed = CastProtocol.read(input) ?: return false
@@ -262,23 +323,28 @@ class CastReceiverServer(
                         val codec = config.optString("videoCodec")
                         if (codec !in codecs) throw IOException("Sender codec $codec is not supported by this TV")
                         val audioCodec = config.optString("audioCodec", "pcm_s16le")
+                        val audioChannels = config.optInt("audioChannels", 2)
                         if (audioCodec !in audioCodecs ||
-                            config.optInt("audioSampleRate", 48_000) != 48_000 || config.optInt("audioChannels", 2) != 2) {
-                            throw IOException("Unsupported audio format $audioCodec; expected ${audioCodecs.joinToString("/")} stereo at 48 kHz")
+                            config.optInt("audioSampleRate", 48_000) != 48_000 ||
+                            (audioChannels != 2 && audioChannels != 6 && audioChannels != 8)) {
+                            throw IOException("Unsupported audio format $audioCodec ($audioChannels ch); expected ${audioCodecs.joinToString("/")} 2/6/8 ch at 48 kHz")
                         }
                         activeAudioCodec = audioCodec
+                        activeAudioChannels = audioChannels
                         configured = true
                         onConfig(config)
                     }
                     CastProtocol.Type.VIDEO -> {
-                        if ((packet.flags and CastProtocol.FLAG_KEY_FRAME.inv()) != 0 || !configured || packet.payload.isEmpty() || packet.payload.size > MAX_VIDEO_PACKET) throw IOException("Invalid or unconfigured video frame")
+                        val allowedVideoFlags = CastProtocol.FLAG_KEY_FRAME or CastProtocol.FLAG_HDR10
+                        if ((packet.flags and allowedVideoFlags.inv()) != 0 || !configured || packet.payload.isEmpty() || packet.payload.size > MAX_VIDEO_PACKET) throw IOException("Invalid or unconfigured video frame")
                         fragmentBuffer = null
                         onVideo(packet.payload, packet.timestampUs, (packet.flags and CastProtocol.FLAG_KEY_FRAME) != 0)
                         frames += 1
                         bytes += packet.payload.size
                     }
                     CastProtocol.Type.VIDEO_FRAGMENT -> {
-                        if ((packet.flags and CastProtocol.FLAG_KEY_FRAME.inv()) != 0 || !configured || packet.payload.size <= 4) throw IOException("Invalid video fragment")
+                        val allowedVideoFlags = CastProtocol.FLAG_KEY_FRAME or CastProtocol.FLAG_HDR10
+                        if ((packet.flags and allowedVideoFlags.inv()) != 0 || !configured || packet.payload.size <= 4) throw IOException("Invalid video fragment")
                         val fragIdx = ((packet.payload[0].toInt() and 0xff) shl 8) or (packet.payload[1].toInt() and 0xff)
                         val fragCount = ((packet.payload[2].toInt() and 0xff) shl 8) or (packet.payload[3].toInt() and 0xff)
                         if (fragCount <= 0 || fragCount > 256 || fragIdx >= fragCount) throw IOException("Invalid video fragment header")
@@ -307,9 +373,11 @@ class CastReceiverServer(
                         }
                     }
                     CastProtocol.Type.AUDIO -> {
+                        val stride16 = activeAudioChannels * 2
+                        val stride24 = activeAudioChannels * 3
                         val misalignedPcm = when (activeAudioCodec) {
-                            "pcm_s16le" -> packet.payload.size % PCM_BYTES_PER_SAMPLE_FRAME != 0
-                            "pcm_s24le" -> packet.payload.size % PCM24_BYTES_PER_SAMPLE_FRAME != 0
+                            "pcm_s16le" -> packet.payload.size % stride16 != 0
+                            "pcm_s24le" -> packet.payload.size % stride24 != 0
                             else -> false
                         }
                         if (packet.flags != 0 || !configured || packet.payload.isEmpty() || packet.payload.size > MAX_AUDIO_PACKET || misalignedPcm) {
@@ -337,6 +405,26 @@ class CastReceiverServer(
                         val action = JSONObject(String(packet.payload, Charsets.UTF_8)).optString("action")
                         if (action == "pause" || action == "resume") onRemoteControl(action)
                     }
+                    CastProtocol.Type.CEC_WAKE -> {
+                        WakeCecController.wakeTvScreenAndSwitchHdmi(context)
+                        onStatus("HDMI-CEC One-Touch Play wake triggered")
+                    }
+                    CastProtocol.Type.CLIPBOARD_SYNC -> {
+                        if (packet.payload.isNotEmpty() && packet.payload.size <= MAX_CLIPBOARD_PACKET) {
+                            val clipJson = JSONObject(String(packet.payload, Charsets.UTF_8))
+                            val text = clipJson.optString("text", "").take(16_384)
+                            if (text.isNotEmpty()) onClipboardSync(text)
+                        }
+                    }
+                    CastProtocol.Type.MEDIA_DROP -> {
+                        if (packet.payload.isNotEmpty() && packet.payload.size <= MAX_CONFIG_PACKET) {
+                            val dropJson = JSONObject(String(packet.payload, Charsets.UTF_8))
+                            val fileName = dropJson.optString("fileName", "shared-media").take(120)
+                            val kind = dropJson.optString("kind", "media").take(32)
+                            val sizeBytes = dropJson.optLong("sizeBytes", 0L).coerceAtLeast(0L)
+                            onMediaDrop(fileName, kind, sizeBytes)
+                        }
+                    }
                     CastProtocol.Type.DISCONNECT -> {
                         if (packet.flags != 0 || packet.payload.isNotEmpty()) throw IOException("Invalid DISCONNECT packet")
                         return true
@@ -354,6 +442,7 @@ class CastReceiverServer(
                 }
             }
         } finally {
+            udpReceiver?.stop()
             pinger.shutdownNow()
         }
         return true
@@ -365,14 +454,14 @@ class CastReceiverServer(
 
     companion object {
         const val PORT = 8989
+        const val UDP_PORT = 8990
         private const val PAIRING_TIMEOUT_MS = 12_000
         private const val SESSION_IDLE_TIMEOUT_MS = 12_000
         private const val PING_RETENTION_NS = 15_000_000_000L
         private const val MAX_CONFIG_PACKET = 16 * 1024
+        private const val MAX_CLIPBOARD_PACKET = 64 * 1024
         private const val MAX_VIDEO_PACKET = 4 * 1024 * 1024
         private const val MAX_AUDIO_PACKET = 256 * 1024
-        private const val PCM_BYTES_PER_SAMPLE_FRAME = 4
-        private const val PCM24_BYTES_PER_SAMPLE_FRAME = 6
         private const val STATS_WINDOW_NS = 1_000_000_000L
     }
 }

@@ -4,9 +4,19 @@ on:
   push:
     tags:
       - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build and publish (e.g. v2.0.0)'
+        required: true
+        default: 'v2.0.0'
+        type: string
 
 permissions:
   contents: read
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
   android:
@@ -46,7 +56,6 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           KEYSTORE_PATH: ${{ steps.signing.outputs.keystore }}
-          RELEASE_TAG: ${{ github.ref_name }}
           RUN_NUMBER: ${{ github.run_number }}
         run: |
           set -euo pipefail
@@ -85,20 +94,21 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: npm
-          cache-dependency-path: windows-sender/package-lock.json
-      - name: Install dependencies
+      - name: Install dependencies & Electron packaging toolchain
         working-directory: windows-sender
-        run: npm ci
+        run: |
+          npm install --no-audit --no-fund
+          npm install --no-save --no-audit --no-fund electron@45.6.1 electron-builder@26.18.0 tsx
       - name: Type check and test
         working-directory: windows-sender
         run: |
           npm run typecheck
           npm test
+          npm run test:v3
       - name: Match the app version to the release tag
         working-directory: windows-sender
         shell: bash
-        run: npm pkg set version="${GITHUB_REF_NAME#v}"
+        run: npm pkg set version="${RELEASE_TAG#v}"
       - name: Package portable EXE and NSIS installer
         working-directory: windows-sender
         env:
@@ -123,15 +133,15 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: npm
-          cache-dependency-path: windows-sender/package-lock.json
-      - name: Install dependencies
+      - name: Install dependencies & Electron packaging toolchain
         working-directory: windows-sender
-        run: npm ci
+        run: |
+          npm install --no-audit --no-fund
+          npm install --no-save --no-audit --no-fund electron@45.6.1 electron-builder@26.18.0
       - name: Match the app version to the release tag
         working-directory: windows-sender
         shell: bash
-        run: npm pkg set version="${GITHUB_REF_NAME#v}"
+        run: npm pkg set version="${RELEASE_TAG#v}"
       - name: Package macOS DMG and ZIP
         working-directory: windows-sender
         env:
@@ -157,15 +167,15 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: npm
-          cache-dependency-path: windows-sender/package-lock.json
-      - name: Install dependencies
+      - name: Install dependencies & Electron packaging toolchain
         working-directory: windows-sender
-        run: npm ci
+        run: |
+          npm install --no-audit --no-fund
+          npm install --no-save --no-audit --no-fund electron@45.6.1 electron-builder@26.18.0
       - name: Match the app version to the release tag
         working-directory: windows-sender
         shell: bash
-        run: npm pkg set version="${GITHUB_REF_NAME#v}"
+        run: npm pkg set version="${RELEASE_TAG#v}"
       - name: Package Linux AppImage and DEB
         working-directory: windows-sender
         run: npm run dist:linux
@@ -215,9 +225,10 @@ jobs:
       - name: Publish release assets
         uses: softprops/action-gh-release@v2
         with:
-          name: LanCast ${{ github.ref_name }}
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: LanCast ${{ env.RELEASE_TAG }}
           generate_release_notes: true
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          prerelease: ${{ contains(env.RELEASE_TAG, '-') }}
           files: release-assets/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
