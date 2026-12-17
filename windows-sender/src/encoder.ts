@@ -470,13 +470,19 @@ export async function startCapture(
   let lastVideoTime = 0;
   const frameIntervalMs = 1_000 / settings.fps;
 
+  // A dropped frame breaks the picture until the next keyframe, so ask whichever encoder is running for one.
+  const requestKeyFrameAfterDrop = () => {
+    forceKeyFrame = true;
+    videoWorker?.postMessage({ type: "keyFrame" });
+  };
+
   const send = async (type: number, flags: number, timestampUs: number, bytes: Uint8Array, kind: "video" | "audio") => {
     if (stopped) return;
     if (kind === "video") {
       if (pendingVideo >= 3) {
         droppedFrames++;
         droppedByPendingIpc++;
-        if (flags & FLAG_KEY_FRAME) forceKeyFrame = true;
+        if (flags & FLAG_KEY_FRAME) requestKeyFrameAfterDrop();
         return;
       }
       pendingVideo++;
@@ -491,7 +497,7 @@ export async function startCapture(
         else {
           droppedFrames++;
           droppedByBackPressure++;
-          forceKeyFrame = true;
+          requestKeyFrameAfterDrop();
         }
       } else if (accepted) {
         audioPackets++;

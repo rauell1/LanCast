@@ -14,6 +14,12 @@ import { concatBytes } from "../shared/protocol";
 const TAG_LENGTH = 16;
 const RETRANSMIT_HISTORY_SIZE = 2048;
 const PROBE_PAYLOAD = new TextEncoder().encode("LC_PROBE");
+/**
+ * Datagrams sent back to back before yielding about a millisecond. A large keyframe sent in one
+ * burst overflows Wi-Fi access point queues and loses long runs of packets that XOR-FEC cannot
+ * repair; spreading it out (about 35 MB/s, so a 250 KB keyframe takes about 7 ms) avoids that.
+ */
+const PACING_BURST_DATAGRAMS = 32;
 
 export interface UdpTransportOptions {
   remoteHost: string;
@@ -36,6 +42,8 @@ export class UdpMediaTransport {
   private nextSeq = 1;
   private readonly history = new Map<number, Buffer>();
   private readonly udpNoncePrefix: Uint8Array;
+  private readonly sendQueue: Buffer[] = [];
+  private pacingTimer: NodeJS.Timeout | null = null;
   fecPacketsSent = 0;
   retransmitsSent = 0;
 
@@ -59,6 +67,9 @@ export class UdpMediaTransport {
 
   stop(): void {
     if (!this.socket) return;
+    if (this.pacingTimer) clearTimeout(this.pacingTimer);
+    this.pacingTimer = null;
+    this.sendQueue.length = 0;
     try { this.socket.close(); } catch { /* Ignore */ }
     this.socket = null;
     this.history.clear();
@@ -106,9 +117,29 @@ export class UdpMediaTransport {
         if (oldest !== undefined) this.history.delete(oldest);
       }
       if ((shard.flags & 4) !== 0) this.fecPacketsSent += 1;
-      this.socket.send(buf, this.options.remotePort, this.options.remoteHost);
+      this.sendQueue.push(buf);
     }
+    this.flushQueue();
     return shards.length;
+  }
+
+  /** Datagrams waiting for the pacer. */
+  get queuedDatagrams(): number { return this.sendQueue.length; }
+
+  /** Sends up to one pacing burst now and schedules the rest, preserving datagram order. */
+  private flushQueue(): void {
+    if (this.pacingTimer || !this.socket) return;
+    let sent = 0;
+    while (this.sendQueue.length > 0 && sent < PACING_BURST_DATAGRAMS) {
+      this.socket.send(this.sendQueue.shift()!, this.options.remotePort, this.options.remoteHost);
+      sent += 1;
+    }
+    if (this.sendQueue.length > 0) {
+      this.pacingTimer = setTimeout(() => {
+        this.pacingTimer = null;
+        this.flushQueue();
+      }, 1);
+    }
   }
 
   /** Retransmits specific missing sequence numbers requested via UDP_NACK. */
