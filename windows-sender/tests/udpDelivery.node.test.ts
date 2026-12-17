@@ -17,6 +17,7 @@ test("a large keyframe is paced out in order instead of one burst", async () => 
   const seqs: number[] = [];
   receiver.on("message", (datagram) => seqs.push(datagram.readUInt32BE(4)));
   await new Promise<void>((resolve) => receiver.bind(0, "127.0.0.1", resolve));
+  try { receiver.setRecvBufferSize(2 * 1024 * 1024); } catch { /* OS limit */ }
   const transport = new UdpMediaTransport({
     remoteHost: "127.0.0.1",
     remotePort: receiver.address().port,

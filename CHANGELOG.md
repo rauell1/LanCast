@@ -2,6 +2,11 @@
 
 All notable changes to LanCast are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.0.3]
+
+### Fixed
+- **Blank TV screen in packaged Electron builds (`file://` video worker):** Bundled `videoWorker.ts` via Vite `?worker&inline` (self-contained `Blob` URL instead of an external `file://` module worker that Chromium blocks in packaged `.exe`/`.dmg`/`.AppImage` builds) and added a `ping`/`ready` handshake with `onerror` fallback to the main-thread `direct` GPU pipeline before transferring `processor.readable`.
+
 ## [2.0.2] 2026-12-17
 
 ### Fixed

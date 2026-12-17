@@ -5,6 +5,7 @@ import { calculateEncoderDimensions } from "./encoderDimensions";
 import { FramePacer } from "./framePacer";
 import { createTestPatternStream, type TestPatternHandle } from "./testPattern";
 import { TEST_PATTERN_SOURCE_ID, type AudioCodecName, type StreamSettings, type VideoCodecName } from "./types";
+import VideoEncoderWorker from "./videoWorker?worker&inline";
 
 interface EncodedChunkLike {
   readonly type: "key" | "delta";
@@ -572,8 +573,36 @@ export async function startCapture(
 
   let startWorkerPipeline: (() => void) | null = null;
   if (capturePipeline === "worker" && workerReadable) {
+    let probeWorker: Worker | null = null;
     try {
-      const w = new Worker(new URL("./videoWorker.ts", import.meta.url), { type: "module" });
+      const w = new VideoEncoderWorker();
+      probeWorker = w;
+      // Verify the worker actually booted (critical in packaged Electron file:// origins)
+      // BEFORE transferring processor.readable to it.
+      const workerReady = await new Promise<boolean>((resolve) => {
+        let settled = false;
+        const finish = (ok: boolean) => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timer);
+          resolve(ok);
+        };
+        const timer = window.setTimeout(() => finish(false), 1_200);
+        w.onmessage = (event: MessageEvent<any>) => {
+          if (event.data?.type === "ready") finish(true);
+        };
+        w.onerror = () => finish(false);
+        w.onmessageerror = () => finish(false);
+        w.postMessage({ type: "ping" });
+      });
+      if (!workerReady) throw new Error("Video worker did not respond to readiness handshake");
+
+      w.onerror = (err) => {
+        console.error("LanCast video worker runtime error", err);
+      };
+      w.onmessageerror = (err) => {
+        console.error("LanCast video worker message error", err);
+      };
       w.onmessage = (event: MessageEvent<any>) => {
         const msg = event.data;
         if (!msg || stopped) return;
@@ -608,6 +637,7 @@ export async function startCapture(
       const pendingReadable = workerReadable;
       workerReadable = null;
       videoWorker = w;
+      probeWorker = null;
       // Defer starting the worker until AFTER MESSAGE.CONFIG has been sent to the TV,
       // preventing Frame 0 (keyframe) from arriving before CONFIG and being dropped.
       startWorkerPipeline = () => {
@@ -627,6 +657,10 @@ export async function startCapture(
         );
       };
     } catch {
+      if (probeWorker) {
+        try { probeWorker.terminate(); } catch { /* Ignore */ }
+        probeWorker = null;
+      }
       capturePipeline = "direct";
       if (workerReadable) {
         reader = workerReadable.getReader();

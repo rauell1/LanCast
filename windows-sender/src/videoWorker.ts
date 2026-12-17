@@ -15,6 +15,7 @@ interface WorkerStartMessage {
 }
 
 type WorkerInMessage =
+  | { type: "ping" }
   | WorkerStartMessage
   | { type: "setBitrate"; bitrate: number }
   | { type: "keyFrame" }
@@ -196,6 +197,10 @@ async function runLoop(activeReader: ReadableStreamDefaultReader<VideoFrame>) {
 self.onmessage = (event: MessageEvent<WorkerInMessage>) => {
   const msg = event.data;
   switch (msg.type) {
+    case "ping": {
+      self.postMessage({ type: "ready" });
+      break;
+    }
     case "start": {
       stopped = false;
       paused = false;
@@ -252,3 +257,6 @@ self.onmessage = (event: MessageEvent<WorkerInMessage>) => {
       break;
   }
 };
+
+// Signal immediately on load so encoder.ts can verify the worker booted before transferring streams.
+self.postMessage({ type: "ready" });
