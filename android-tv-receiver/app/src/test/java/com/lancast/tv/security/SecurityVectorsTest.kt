@@ -48,7 +48,7 @@ class SecurityVectorsTest {
         val opened = PacketCipher(hex("senderToReceiverKey"), hex("senderToReceiverNonce")).open(header, body)
         assertEquals("LanCast frame", String(opened, Charsets.UTF_8))
         val resealed = PacketCipher(hex("senderToReceiverKey"), hex("senderToReceiverNonce"))
-            .seal(CastProtocol.header(CastProtocol.Type.VIDEO, 1, 42, opened.size + PacketCipher.TAG_BYTES), opened)
+            .seal(CastProtocol.header(CastProtocol.Type.VIDEO, 1, 42, opened.size + PacketCipher.TAG_BYTES, CastProtocol.COMPAT_VERSION), opened)
         assertArrayEquals(body, resealed)
     }
 

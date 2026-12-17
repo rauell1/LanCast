@@ -1,4 +1,4 @@
-import test from "node:test";
+import { it as test } from "vitest";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -15,7 +15,11 @@ const hex = (b: Uint8Array) => Buffer.from(b).toString("hex");
 const fromHex = (h: string) => new Uint8Array(Buffer.from(h, "hex"));
 
 test("shared protocol/test-vectors-v3.json matches TypeScript encoders byte-for-byte", () => {
-  const vectorPath = path.resolve(process.cwd(), "protocol/test-vectors-v3.json");
+  const vectorPath = [
+    path.resolve(process.cwd(), "protocol/test-vectors-v3.json"),
+    path.resolve(process.cwd(), "../protocol/test-vectors-v3.json"),
+  ].find((candidate) => fs.existsSync(candidate));
+  assert.ok(vectorPath, "protocol/test-vectors-v3.json not found");
   const vectors = JSON.parse(fs.readFileSync(vectorPath, "utf8"));
   assert.equal(vectors.version, 3);
 

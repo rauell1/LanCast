@@ -3,7 +3,8 @@
   "version": "2.0.0",
   "description": "Local Wi-Fi screen and audio casting sender for LanCast TV",
   "license": "MIT",
-  "author": "LanCast contributors",
+  "homepage": "https://rauell1.github.io/LanCast/",
+  "author": "LanCast contributors <royokola3@gmail.com>",
   "main": "dist-electron/electron/main.js",
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 3000",
@@ -11,9 +12,9 @@
     "build": "vite build",
     "build:electron": "node scripts/generate-icons.mjs && tsc -p electron/tsconfig.json && vite build",
     "lint": "tsc -p tsconfig.json --noEmit",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p electron/tsconfig.json --noEmit",
     "test": "vitest run",
-    "test:v3": "tsx --test tests/*.node.test.ts",
+    "test:v3": "vitest run tests/*.node.test.ts",
     "dist:win": "npm run build:electron && electron-builder --win portable nsis",
     "dist:mac": "npm run build:electron && electron-builder --mac dmg zip",
     "dist:linux": "npm run build:electron && electron-builder --linux AppImage deb",
@@ -32,9 +33,13 @@
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",
+    "concurrently": "10.1.0",
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0",
     "typescript": "7.0.2",
     "vite": "8.4.1",
-    "vitest": "5.1.2"
+    "vitest": "5.1.2",
+    "wait-on": "9.5.1"
   },
   "build": {
     "appId": "com.lancast.sender",
@@ -80,6 +85,7 @@
     "linux": {
       "icon": "build/icon.png",
       "category": "Utility",
+      "maintainer": "LanCast contributors <royokola3@gmail.com>",
       "target": ["AppImage", "deb"],
       "artifactName": "LanCast-Linux-${arch}-${version}.${ext}"
     }

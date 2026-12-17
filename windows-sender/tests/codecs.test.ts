@@ -37,9 +37,10 @@ describe("codec selection", () => {
     expect(audioCodecCandidates("pcm_s24le", ["opus", "pcm_s16le"])).toEqual(["pcm_s16le"]);
     expect(audioCodecCandidates("pcm_s16le", ["opus", "pcm_s16le"])).toEqual(["pcm_s16le"]);
     expect(audioCodecCandidates("opus", [])).toEqual(["pcm_s16le"]);
-    expect(audioCodecLabel("opus")).toBe("Opus 256 kbps Hi-Fi");
-    expect(audioCodecLabel("opus", 510)).toBe("Opus 510 kbps Studio");
-    expect(audioCodecLabel("pcm_s24le")).toBe("Lossless PCM 24-bit");
-    expect(audioCodecLabel("pcm_s16le")).toBe("Lossless PCM 16-bit");
+    expect(audioCodecLabel("opus")).toBe("Opus 256 kbps Hi-Fi · Stereo");
+    expect(audioCodecLabel("opus", 510)).toBe("Opus 510 kbps Studio · Stereo");
+    expect(audioCodecLabel("opus", 510, 6)).toBe("Opus 510 kbps Studio · 5.1 Surround");
+    expect(audioCodecLabel("pcm_s24le")).toBe("Lossless PCM 24-bit · Stereo");
+    expect(audioCodecLabel("pcm_s16le")).toBe("Lossless PCM 16-bit · Stereo");
   });
 });
