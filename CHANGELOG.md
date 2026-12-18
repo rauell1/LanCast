@@ -2,7 +2,7 @@
 
 All notable changes to LanCast are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [2.0.5] 2026-12-18
 
 ### Fixed
 - **No picture or sound on the TV from the desktop app (since 1.3.0):** The renderer handed each video and audio packet to the main process over a `MessagePort` and *transferred* its buffer. Electron's `MessagePortMain` cannot receive transferred `ArrayBuffer`s and delivers such messages as `null`, so the main process dropped every media packet while the TV received only the stream settings. Buffers are now cloned instead (`preload.ts`). Unit tests could not see this because they do not run Electron.
