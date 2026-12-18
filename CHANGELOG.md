@@ -2,6 +2,12 @@
 
 All notable changes to LanCast are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- **The TV explains a black screen.** When a stream is set up but no picture appears, LanCast TV now says why, on screen, even with the stats bar hidden: either **no video is arriving from the PC** (with a hint to update the PC app or switch to TCP) or **video is arriving but this TV can't decode it** (with a hint to choose H.264 or a lower resolution). A still desktop that sends few frames is not treated as a problem, and neither is a pause (`VideoStallDetector.kt`, unit tested).
+- **The PC shows the TV's diagnosis too.** The TV includes its verdict in its STATS messages, and the PC app shows the same advice as a notice while casting.
+
 ## [2.0.5] 2026-12-18
 
 ### Fixed
