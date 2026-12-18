@@ -1,0 +1,418 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues></ManuallySuppressedIssues>
+  <CurrentIssues>
+    <ID>ComplexCondition:CastReceiverServer.kt$CastReceiverServer$(fps != 30 &amp;&amp; fps != 60 &amp;&amp; fps != 120) || !bitrateMbps.isFinite() || bitrateMbps !in 2.0..100.0</ID>
+    <ID>ComplexCondition:CastReceiverServer.kt$CastReceiverServer$(packet.flags and allowedVideoFlags.inv()) != 0 || !configured.get() || packet.payload.isEmpty() || packet.payload.size &gt; MAX_VIDEO_PACKET</ID>
+    <ID>ComplexCondition:CastReceiverServer.kt$CastReceiverServer$acc != null &amp;&amp; fragIdx == expectedFragmentIndex &amp;&amp; fragCount == expectedFragmentCount &amp;&amp; packet.timestampUs == fragmentTimestampUs</ID>
+    <ID>ComplexCondition:CastReceiverServer.kt$CastReceiverServer$audioCodec !in audioCodecs || config.optInt("audioSampleRate", 48_000) != 48_000 || (audioChannels != 2 &amp;&amp; audioChannels != 6 &amp;&amp; audioChannels != 8)</ID>
+    <ID>ComplexCondition:CastReceiverServer.kt$CastReceiverServer$packet.flags != 0 || !configured.get() || packet.payload.isEmpty() || packet.payload.size &gt; MAX_AUDIO_PACKET || misalignedPcm</ID>
+    <ID>ComplexCondition:CastReceiverServer.kt$CastReceiverServer$width !in 64..4096 || height !in 64..4096 || width % 2 != 0 || height % 2 != 0</ID>
+    <ID>ComplexCondition:HardwareVideoDecoder.kt$HardwareVideoDecoder$running.get() || currentSurface == null || !currentSurface.isValid || width == 0 || height == 0</ID>
+    <ID>ComplexCondition:HardwareVideoDecoder.kt$HardwareVideoDecoder$width == videoWidth &amp;&amp; height == videoHeight &amp;&amp; mimeType == mime &amp;&amp; hdr10Enabled == hdr10 &amp;&amp; running.get()</ID>
+    <ID>ComplexCondition:ReceiverHandshake.kt$ReceiverHandshake$packet.type != type || packet.flags != 0 || packet.payload.isEmpty() || packet.payload.size &gt; MAX_HANDSHAKE_PACKET</ID>
+    <ID>CyclomaticComplexMethod:AudioStreamPlayer.kt$AudioStreamPlayer$@Synchronized fun start(codec: String = CODEC_PCM, lowLatency: Boolean = false, channels: Int = 2)</ID>
+    <ID>CyclomaticComplexMethod:AudioStreamPlayer.kt$AudioStreamPlayer$private fun opusPlaybackLoop(audioTrack: AudioTrack)</ID>
+    <ID>CyclomaticComplexMethod:CastReceiverServer.kt$CastReceiverServer$private fun acceptLoop()</ID>
+    <ID>CyclomaticComplexMethod:CastReceiverServer.kt$CastReceiverServer$private fun handleClient(socket: Socket, onPaired: () -&gt; Unit): Boolean</ID>
+    <ID>CyclomaticComplexMethod:CastSurfaceScreen.kt$@Composable fun CastSurfaceScreen( width: Int, height: Int, fps: Double, bitrateMbps: Double, latencyMs: Double?, decodeMs: Double, droppedFrames: Long, decodedFrames: Long = 0L, p95JitterMs: Double = 0.0, videoQueueDepth: Int = 0, audioBufferMs: Int = 0, audioUnderruns: Int = 0, measuredAvOffsetMs: Double? = null, frameIntervalsMs: List&lt;Float&gt; = emptyList(), status: String, codecLabel: String, audioLabel: String, muted: Boolean, paused: Boolean, syncOffsetMs: Int, onSurfaceChanged: (Surface?) -&gt; Unit, onMute: () -&gt; Unit, onAdjustSync: (Int) -&gt; Unit, onExportLog: () -&gt; Unit = {}, onRemote: (RemoteCommand) -&gt; Unit, onDisconnect: () -&gt; Unit, modifier: Modifier = Modifier )</ID>
+    <ID>CyclomaticComplexMethod:HardwareVideoDecoder.kt$HardwareVideoDecoder$private fun createConfiguredDecoder( mime: String, videoWidth: Int, videoHeight: Int, target: Surface, callback: MediaCodec.Callback?, handler: Handler? ): MediaCodec</ID>
+    <ID>CyclomaticComplexMethod:HardwareVideoDecoder.kt$HardwareVideoDecoder$private fun decodeLoopLegacy(target: Surface, videoWidth: Int, videoHeight: Int, mime: String)</ID>
+    <ID>CyclomaticComplexMethod:HardwareVideoDecoder.kt$HardwareVideoDecoder$private fun drainAsyncInputs()</ID>
+    <ID>CyclomaticComplexMethod:LocalNetworkInfo.kt$LocalNetworkInfo$private fun fromConnectivityManager(context: Context): Ipv4Link?</ID>
+    <ID>CyclomaticComplexMethod:MainActivity.kt$MainActivity$override fun dispatchKeyEvent(event: KeyEvent): Boolean</ID>
+    <ID>CyclomaticComplexMethod:MainActivity.kt$MainActivity$override fun onCreate(savedInstanceState: Bundle?)</ID>
+    <ID>CyclomaticComplexMethod:ReceiverHandshake.kt$ReceiverHandshake$@Throws(IOException::class) fun run(input: DataInputStream, output: DataOutputStream): Session</ID>
+    <ID>CyclomaticComplexMethod:UdpMediaReceiver.kt$UdpMediaReceiver$private fun ingestShard( frameId: Int, shardIndex: Int, shardCount: Int, fecBlockId: Int, fecBlockSize: Int, flags: Int, timestampUs: Long, payload: ByteArray )</ID>
+    <ID>CyclomaticComplexMethod:UdpMediaReceiver.kt$UdpMediaReceiver$private fun sendNacks(nowNs: Long)</ID>
+    <ID>CyclomaticComplexMethod:WakeCecController.kt$WakeCecController$fun generateQrMatrix(text: String): Array&lt;BooleanArray&gt;</ID>
+    <ID>EmptyFunctionBlock:NsdBroadcaster.kt$NsdBroadcaster.&lt;no name provided&gt;${ }</ID>
+    <ID>FunctionNaming:CastSurfaceScreen.kt$@Composable fun CastSurfaceScreen( width: Int, height: Int, fps: Double, bitrateMbps: Double, latencyMs: Double?, decodeMs: Double, droppedFrames: Long, decodedFrames: Long = 0L, p95JitterMs: Double = 0.0, videoQueueDepth: Int = 0, audioBufferMs: Int = 0, audioUnderruns: Int = 0, measuredAvOffsetMs: Double? = null, frameIntervalsMs: List&lt;Float&gt; = emptyList(), status: String, codecLabel: String, audioLabel: String, muted: Boolean, paused: Boolean, syncOffsetMs: Int, onSurfaceChanged: (Surface?) -&gt; Unit, onMute: () -&gt; Unit, onAdjustSync: (Int) -&gt; Unit, onExportLog: () -&gt; Unit = {}, onRemote: (RemoteCommand) -&gt; Unit, onDisconnect: () -&gt; Unit, modifier: Modifier = Modifier )</ID>
+    <ID>FunctionNaming:StandbyScreen.kt$@Composable fun StandbyScreen( deviceName: String, ipAddress: String, networkName: String, pairingPin: String, status: String, updateStatus: String, availableUpdateVersion: String? = null, availableUpdateNotes: String = "", trustedSenders: List&lt;TrustedSender&gt;, onRenameDevice: (String) -&gt; Unit, onCheckUpdate: () -&gt; Unit, onForgetOne: (String) -&gt; Unit, onForgetTrusted: () -&gt; Unit )</ID>
+    <ID>LongMethod:CastReceiverServer.kt$CastReceiverServer$private fun handleClient(socket: Socket, onPaired: () -&gt; Unit): Boolean</ID>
+    <ID>LongMethod:CastSurfaceScreen.kt$@Composable fun CastSurfaceScreen( width: Int, height: Int, fps: Double, bitrateMbps: Double, latencyMs: Double?, decodeMs: Double, droppedFrames: Long, decodedFrames: Long = 0L, p95JitterMs: Double = 0.0, videoQueueDepth: Int = 0, audioBufferMs: Int = 0, audioUnderruns: Int = 0, measuredAvOffsetMs: Double? = null, frameIntervalsMs: List&lt;Float&gt; = emptyList(), status: String, codecLabel: String, audioLabel: String, muted: Boolean, paused: Boolean, syncOffsetMs: Int, onSurfaceChanged: (Surface?) -&gt; Unit, onMute: () -&gt; Unit, onAdjustSync: (Int) -&gt; Unit, onExportLog: () -&gt; Unit = {}, onRemote: (RemoteCommand) -&gt; Unit, onDisconnect: () -&gt; Unit, modifier: Modifier = Modifier )</ID>
+    <ID>LongMethod:MainActivity.kt$MainActivity$override fun onCreate(savedInstanceState: Bundle?)</ID>
+    <ID>LongMethod:ReceiverHandshake.kt$ReceiverHandshake$@Throws(IOException::class) fun run(input: DataInputStream, output: DataOutputStream): Session</ID>
+    <ID>LongMethod:StandbyScreen.kt$@Composable fun StandbyScreen( deviceName: String, ipAddress: String, networkName: String, pairingPin: String, status: String, updateStatus: String, availableUpdateVersion: String? = null, availableUpdateNotes: String = "", trustedSenders: List&lt;TrustedSender&gt;, onRenameDevice: (String) -&gt; Unit, onCheckUpdate: () -&gt; Unit, onForgetOne: (String) -&gt; Unit, onForgetTrusted: () -&gt; Unit )</ID>
+    <ID>LongParameterList:CastProtocol.kt$CastProtocol$(output: DataOutputStream, cipher: PacketCipher, type: Int, flags: Int, timestampUs: Long, plaintext: ByteArray)</ID>
+    <ID>LongParameterList:CastReceiverServer.kt$CastReceiverServer$( private val context: Context, private val pinManager: PairingPinManager, private val trustStore: TrustedSenderStore, private val receiverId: String, private val receiverNameProvider: () -&gt; String, private val codecs: List&lt;String&gt;, private val audioCodecs: List&lt;String&gt; = listOf("pcm_s16le"), private val onStatus: (String) -&gt; Unit, /** connected, sender name, and whether the sender said goodbye (false means the link dropped). */ private val onConnection: (Boolean, String?, Boolean) -&gt; Unit, private val onTrustChanged: () -&gt; Unit, private val onConfig: (JSONObject) -&gt; Unit, private val onVideo: (ByteArray, Long, Boolean) -&gt; Unit, private val onAudio: (ByteArray, Long) -&gt; Unit, private val onStats: (Double, Double) -&gt; Unit, private val onLatency: (Double) -&gt; Unit, private val onRemoteControl: (String) -&gt; Unit = {}, private val receiverTelemetryProvider: () -&gt; JSONObject? = { null }, private val onClipboardSync: (String) -&gt; Unit = {}, private val onMediaDrop: (String, String, Long) -&gt; Unit = { _, _, _ -&gt; } )</ID>
+    <ID>LongParameterList:CastSurfaceScreen.kt$( width: Int, height: Int, fps: Double, bitrateMbps: Double, latencyMs: Double?, decodeMs: Double, droppedFrames: Long, decodedFrames: Long = 0L, p95JitterMs: Double = 0.0, videoQueueDepth: Int = 0, audioBufferMs: Int = 0, audioUnderruns: Int = 0, measuredAvOffsetMs: Double? = null, frameIntervalsMs: List&lt;Float&gt; = emptyList(), status: String, codecLabel: String, audioLabel: String, muted: Boolean, paused: Boolean, syncOffsetMs: Int, onSurfaceChanged: (Surface?) -&gt; Unit, onMute: () -&gt; Unit, onAdjustSync: (Int) -&gt; Unit, onExportLog: () -&gt; Unit = {}, onRemote: (RemoteCommand) -&gt; Unit, onDisconnect: () -&gt; Unit, modifier: Modifier = Modifier )</ID>
+    <ID>LongParameterList:HardwareVideoDecoder.kt$HardwareVideoDecoder$( mime: String, videoWidth: Int, videoHeight: Int, target: Surface, callback: MediaCodec.Callback?, handler: Handler? )</ID>
+    <ID>LongParameterList:ReceiverHandshake.kt$ReceiverHandshake.Session$( val senderId: String, val senderName: String, val trusted: Boolean, val inbound: PacketCipher, val outbound: PacketCipher, val protocolVersion: Int = CastProtocol.VERSION, val senderToReceiverKey: ByteArray = ByteArray(0), val senderToReceiverNonce: ByteArray = ByteArray(0) )</ID>
+    <ID>LongParameterList:StandbyScreen.kt$( deviceName: String, ipAddress: String, networkName: String, pairingPin: String, status: String, updateStatus: String, availableUpdateVersion: String? = null, availableUpdateNotes: String = "", trustedSenders: List&lt;TrustedSender&gt;, onRenameDevice: (String) -&gt; Unit, onCheckUpdate: () -&gt; Unit, onForgetOne: (String) -&gt; Unit, onForgetTrusted: () -&gt; Unit )</ID>
+    <ID>LongParameterList:UdpMediaReceiver.kt$UdpMediaReceiver$( frameId: Int, shardIndex: Int, shardCount: Int, fecBlockId: Int, fecBlockSize: Int, flags: Int, timestampUs: Long, payload: ByteArray )</ID>
+    <ID>LongParameterList:UdpMediaReceiverTest.kt$UdpMediaReceiverTest$(seq: Int, frameId: Int, index: Int, count: Int, flags: Int, payload: ByteArray)</ID>
+    <ID>LoopWithTooManyJumpStatements:AudioStreamPlayer.kt$AudioStreamPlayer$while</ID>
+    <ID>LoopWithTooManyJumpStatements:HardwareVideoDecoder.kt$HardwareVideoDecoder$while</ID>
+    <ID>LoopWithTooManyJumpStatements:LocalNetworkInfo.kt$LocalNetworkInfo$for</ID>
+    <ID>LoopWithTooManyJumpStatements:UdpMediaReceiver.kt$UdpMediaReceiver$while</ID>
+    <ID>MagicNumber:AudioStreamPlayer.kt$AudioStreamPlayer$100</ID>
+    <ID>MagicNumber:AudioStreamPlayer.kt$AudioStreamPlayer$10_000</ID>
+    <ID>MagicNumber:AudioStreamPlayer.kt$AudioStreamPlayer$150_000_000L</ID>
+    <ID>MagicNumber:AudioStreamPlayer.kt$AudioStreamPlayer$1_000L</ID>
+    <ID>MagicNumber:AudioStreamPlayer.kt$AudioStreamPlayer$1_000_000L</ID>
+    <ID>MagicNumber:AudioStreamPlayer.kt$AudioStreamPlayer$20</ID>
+    <ID>MagicNumber:AudioStreamPlayer.kt$AudioStreamPlayer$25</ID>
+    <ID>MagicNumber:AudioStreamPlayer.kt$AudioStreamPlayer$3</ID>
+    <ID>MagicNumber:AudioStreamPlayer.kt$AudioStreamPlayer$4</ID>
+    <ID>MagicNumber:AudioStreamPlayer.kt$AudioStreamPlayer$45_000_000L</ID>
+    <ID>MagicNumber:AudioStreamPlayer.kt$AudioStreamPlayer$500</ID>
+    <ID>MagicNumber:AudioStreamPlayer.kt$AudioStreamPlayer$6</ID>
+    <ID>MagicNumber:AudioStreamPlayer.kt$AudioStreamPlayer$64</ID>
+    <ID>MagicNumber:AudioStreamPlayer.kt$AudioStreamPlayer$65_536</ID>
+    <ID>MagicNumber:AudioStreamPlayer.kt$AudioStreamPlayer$7L</ID>
+    <ID>MagicNumber:AudioStreamPlayer.kt$AudioStreamPlayer$8</ID>
+    <ID>MagicNumber:AudioStreamPlayer.kt$AudioStreamPlayer$8192</ID>
+    <ID>MagicNumber:AudioStreamPlayer.kt$AudioStreamPlayer$8L</ID>
+    <ID>MagicNumber:AudioStreamPlayer.kt$AudioStreamPlayer.Companion$19</ID>
+    <ID>MagicNumber:CastProtocol.kt$CastProtocol$0xff</ID>
+    <ID>MagicNumber:CastProtocol.kt$CastProtocol$0xffff</ID>
+    <ID>MagicNumber:CastProtocol.kt$CastProtocol$255</ID>
+    <ID>MagicNumber:CastProtocol.kt$CastProtocol$4</ID>
+    <ID>MagicNumber:CastReceiverServer.kt$CastReceiverServer$0xff</ID>
+    <ID>MagicNumber:CastReceiverServer.kt$CastReceiverServer$100.0</ID>
+    <ID>MagicNumber:CastReceiverServer.kt$CastReceiverServer$1024</ID>
+    <ID>MagicNumber:CastReceiverServer.kt$CastReceiverServer$120</ID>
+    <ID>MagicNumber:CastReceiverServer.kt$CastReceiverServer$16_384</ID>
+    <ID>MagicNumber:CastReceiverServer.kt$CastReceiverServer$1_000</ID>
+    <ID>MagicNumber:CastReceiverServer.kt$CastReceiverServer$1_000L</ID>
+    <ID>MagicNumber:CastReceiverServer.kt$CastReceiverServer$1_000_000.0</ID>
+    <ID>MagicNumber:CastReceiverServer.kt$CastReceiverServer$1_000_000L</ID>
+    <ID>MagicNumber:CastReceiverServer.kt$CastReceiverServer$1_000_000_000.0</ID>
+    <ID>MagicNumber:CastReceiverServer.kt$CastReceiverServer$256</ID>
+    <ID>MagicNumber:CastReceiverServer.kt$CastReceiverServer$2_000_000.0</ID>
+    <ID>MagicNumber:CastReceiverServer.kt$CastReceiverServer$3</ID>
+    <ID>MagicNumber:CastReceiverServer.kt$CastReceiverServer$30</ID>
+    <ID>MagicNumber:CastReceiverServer.kt$CastReceiverServer$32</ID>
+    <ID>MagicNumber:CastReceiverServer.kt$CastReceiverServer$4</ID>
+    <ID>MagicNumber:CastReceiverServer.kt$CastReceiverServer$4096</ID>
+    <ID>MagicNumber:CastReceiverServer.kt$CastReceiverServer$48_000</ID>
+    <ID>MagicNumber:CastReceiverServer.kt$CastReceiverServer$500</ID>
+    <ID>MagicNumber:CastReceiverServer.kt$CastReceiverServer$6</ID>
+    <ID>MagicNumber:CastReceiverServer.kt$CastReceiverServer$60</ID>
+    <ID>MagicNumber:CastReceiverServer.kt$CastReceiverServer$64</ID>
+    <ID>MagicNumber:CastReceiverServer.kt$CastReceiverServer$8</ID>
+    <ID>MagicNumber:CastReceiverServer.kt$CastReceiverServer$8.0</ID>
+    <ID>MagicNumber:CastReceiverServer.kt$CastReceiverServer$900</ID>
+    <ID>MagicNumber:CastSurfaceScreen.kt$0.45f</ID>
+    <ID>MagicNumber:CastSurfaceScreen.kt$0.95f</ID>
+    <ID>MagicNumber:CastSurfaceScreen.kt$0x6672E5B1</ID>
+    <ID>MagicNumber:CastSurfaceScreen.kt$0x88151826</ID>
+    <ID>MagicNumber:CastSurfaceScreen.kt$0xDF0D101A</ID>
+    <ID>MagicNumber:CastSurfaceScreen.kt$0xF805060A</ID>
+    <ID>MagicNumber:CastSurfaceScreen.kt$0xFF2D334D</ID>
+    <ID>MagicNumber:CastSurfaceScreen.kt$0xFF8993FF</ID>
+    <ID>MagicNumber:CastSurfaceScreen.kt$0xFF9499B2</ID>
+    <ID>MagicNumber:CastSurfaceScreen.kt$0xFF9CA5FF</ID>
+    <ID>MagicNumber:CastSurfaceScreen.kt$0xFFC0C3D4</ID>
+    <ID>MagicNumber:CastSurfaceScreen.kt$0xFFC5CCFF</ID>
+    <ID>MagicNumber:CastSurfaceScreen.kt$16.67f</ID>
+    <ID>MagicNumber:CastSurfaceScreen.kt$16f</ID>
+    <ID>MagicNumber:CastSurfaceScreen.kt$18</ID>
+    <ID>MagicNumber:CastSurfaceScreen.kt$1_000L</ID>
+    <ID>MagicNumber:CastSurfaceScreen.kt$20L</ID>
+    <ID>MagicNumber:CastSurfaceScreen.kt$24</ID>
+    <ID>MagicNumber:CastSurfaceScreen.kt$28</ID>
+    <ID>MagicNumber:CastSurfaceScreen.kt$42</ID>
+    <ID>MagicNumber:CastSurfaceScreen.kt$4L</ID>
+    <ID>MagicNumber:CastSurfaceScreen.kt$50</ID>
+    <ID>MagicNumber:CastSurfaceScreen.kt$50f</ID>
+    <ID>MagicNumber:CastSurfaceScreen.kt$90L</ID>
+    <ID>MagicNumber:CastSurfaceScreen.kt$9f</ID>
+    <ID>MagicNumber:HardwareVideoDecoder.kt$HardwareVideoDecoder$0.15</ID>
+    <ID>MagicNumber:HardwareVideoDecoder.kt$HardwareVideoDecoder$0.85</ID>
+    <ID>MagicNumber:HardwareVideoDecoder.kt$HardwareVideoDecoder$100</ID>
+    <ID>MagicNumber:HardwareVideoDecoder.kt$HardwareVideoDecoder$10_000</ID>
+    <ID>MagicNumber:HardwareVideoDecoder.kt$HardwareVideoDecoder$120</ID>
+    <ID>MagicNumber:HardwareVideoDecoder.kt$HardwareVideoDecoder$120f</ID>
+    <ID>MagicNumber:HardwareVideoDecoder.kt$HardwareVideoDecoder$15</ID>
+    <ID>MagicNumber:HardwareVideoDecoder.kt$HardwareVideoDecoder$16</ID>
+    <ID>MagicNumber:HardwareVideoDecoder.kt$HardwareVideoDecoder$1_000_000.0</ID>
+    <ID>MagicNumber:HardwareVideoDecoder.kt$HardwareVideoDecoder$1_000_000f</ID>
+    <ID>MagicNumber:HardwareVideoDecoder.kt$HardwareVideoDecoder$32</ID>
+    <ID>MagicNumber:HardwareVideoDecoder.kt$HardwareVideoDecoder$4</ID>
+    <ID>MagicNumber:HardwareVideoDecoder.kt$HardwareVideoDecoder$4096</ID>
+    <ID>MagicNumber:HardwareVideoDecoder.kt$HardwareVideoDecoder$500</ID>
+    <ID>MagicNumber:HardwareVideoDecoder.kt$HardwareVideoDecoder$60</ID>
+    <ID>MagicNumber:HardwareVideoDecoder.kt$HardwareVideoDecoder$64</ID>
+    <ID>MagicNumber:HardwareVideoDecoder.kt$HardwareVideoDecoder$700</ID>
+    <ID>MagicNumber:HardwareVideoDecoder.kt$HardwareVideoDecoder$8</ID>
+    <ID>MagicNumber:HardwareVideoDecoder.kt$HardwareVideoDecoder$95</ID>
+    <ID>MagicNumber:LocalNetworkInfo.kt$LocalNetworkInfo$0xff</ID>
+    <ID>MagicNumber:LocalNetworkInfo.kt$LocalNetworkInfo$100</ID>
+    <ID>MagicNumber:LocalNetworkInfo.kt$LocalNetworkInfo$127</ID>
+    <ID>MagicNumber:LocalNetworkInfo.kt$LocalNetworkInfo$16</ID>
+    <ID>MagicNumber:LocalNetworkInfo.kt$LocalNetworkInfo$24</ID>
+    <ID>MagicNumber:LocalNetworkInfo.kt$LocalNetworkInfo$3</ID>
+    <ID>MagicNumber:LocalNetworkInfo.kt$LocalNetworkInfo$30</ID>
+    <ID>MagicNumber:LocalNetworkInfo.kt$LocalNetworkInfo$32</ID>
+    <ID>MagicNumber:LocalNetworkInfo.kt$LocalNetworkInfo$64</ID>
+    <ID>MagicNumber:LocalNetworkInfo.kt$LocalNetworkInfo$8</ID>
+    <ID>MagicNumber:MainActivity.kt$MainActivity$1024L</ID>
+    <ID>MagicNumber:MainActivity.kt$MainActivity$14</ID>
+    <ID>MagicNumber:MainActivity.kt$MainActivity$2.5f</ID>
+    <ID>MagicNumber:MainActivity.kt$MainActivity$255</ID>
+    <ID>MagicNumber:MainActivity.kt$MainActivity$255f</ID>
+    <ID>MagicNumber:MainActivity.kt$MainActivity$3</ID>
+    <ID>MagicNumber:MainActivity.kt$MainActivity$30</ID>
+    <ID>MagicNumber:MainActivity.kt$MainActivity$32767</ID>
+    <ID>MagicNumber:MainActivity.kt$MainActivity$32767f</ID>
+    <ID>MagicNumber:MainActivity.kt$MainActivity$32768</ID>
+    <ID>MagicNumber:MainActivity.kt$MainActivity$4</ID>
+    <ID>MagicNumber:MainActivity.kt$MainActivity$5</ID>
+    <ID>MagicNumber:MainActivity.kt$MainActivity$500</ID>
+    <ID>MagicNumber:MainActivity.kt$MainActivity$6</ID>
+    <ID>MagicNumber:MainActivity.kt$MainActivity$60</ID>
+    <ID>MagicNumber:MainActivity.kt$MainActivity$60_000L</ID>
+    <ID>MagicNumber:MainActivity.kt$MainActivity$60f</ID>
+    <ID>MagicNumber:MainActivity.kt$MainActivity$7</ID>
+    <ID>MagicNumber:MainActivity.kt$MainActivity.&lt;no name provided&gt;$60_000L</ID>
+    <ID>MagicNumber:NsdBroadcaster.kt$NsdBroadcaster$1_000</ID>
+    <ID>MagicNumber:NsdBroadcaster.kt$NsdBroadcaster$32</ID>
+    <ID>MagicNumber:NsdBroadcaster.kt$NsdBroadcaster$48</ID>
+    <ID>MagicNumber:PacketCipher.kt$PacketCipher$12</ID>
+    <ID>MagicNumber:PacketCipher.kt$PacketCipher$32</ID>
+    <ID>MagicNumber:PacketCipher.kt$PacketCipher$4</ID>
+    <ID>MagicNumber:PairingPinManager.kt$PairingPinManager$10_000</ID>
+    <ID>MagicNumber:PairingPinManager.kt$PairingPinManager$4</ID>
+    <ID>MagicNumber:PreferencesTrustedSenderStore.kt$PreferencesTrustedSenderStore$80</ID>
+    <ID>MagicNumber:PreferencesTrustedSenderStore.kt$PreferencesTrustedSenderStore.Companion$32</ID>
+    <ID>MagicNumber:PreferencesTrustedSenderStore.kt$PreferencesTrustedSenderStore.Companion$40</ID>
+    <ID>MagicNumber:ReceiverHandshake.kt$ReceiverHandshake$130</ID>
+    <ID>MagicNumber:ReceiverHandshake.kt$ReceiverHandshake$80</ID>
+    <ID>MagicNumber:Spake2.kt$Hex$16</ID>
+    <ID>MagicNumber:Spake2.kt$Hex$4</ID>
+    <ID>MagicNumber:Spake2.kt$Spake2$32</ID>
+    <ID>MagicNumber:Spake2.kt$Spake2$48</ID>
+    <ID>MagicNumber:Spake2.kt$Spake2$8</ID>
+    <ID>MagicNumber:Spake2.kt$Spake2.Party$16</ID>
+    <ID>MagicNumber:Spake2.kt$Spake2.Party$32</ID>
+    <ID>MagicNumber:Spake2.kt$Spake2.Party$64</ID>
+    <ID>MagicNumber:Spake2.kt$Spake2.Party$68</ID>
+    <ID>MagicNumber:Spake2.kt$Spake2.Party$72</ID>
+    <ID>MagicNumber:StandbyScreen.kt$0.5f</ID>
+    <ID>MagicNumber:StandbyScreen.kt$0.84f</ID>
+    <ID>MagicNumber:StandbyScreen.kt$0xEE141724</ID>
+    <ID>MagicNumber:StandbyScreen.kt$0xFF07080D</ID>
+    <ID>MagicNumber:StandbyScreen.kt$0xFF0A0B10</ID>
+    <ID>MagicNumber:StandbyScreen.kt$0xFF0B0D16</ID>
+    <ID>MagicNumber:StandbyScreen.kt$0xFF151826</ID>
+    <ID>MagicNumber:StandbyScreen.kt$0xFF171C36</ID>
+    <ID>MagicNumber:StandbyScreen.kt$0xFF2B3048</ID>
+    <ID>MagicNumber:StandbyScreen.kt$0xFF72E5B1</ID>
+    <ID>MagicNumber:StandbyScreen.kt$0xFF9499B2</ID>
+    <ID>MagicNumber:StandbyScreen.kt$0xFF9CA5FF</ID>
+    <ID>MagicNumber:StandbyScreen.kt$0xFF9DA2B8</ID>
+    <ID>MagicNumber:StandbyScreen.kt$0xFFA7ACC2</ID>
+    <ID>MagicNumber:StandbyScreen.kt$0xFFC0C3D4</ID>
+    <ID>MagicNumber:StandbyScreen.kt$0xFFC5CCFF</ID>
+    <ID>MagicNumber:StandbyScreen.kt$0xFFECEEF7</ID>
+    <ID>MagicNumber:StandbyScreen.kt$1.08f</ID>
+    <ID>MagicNumber:StandbyScreen.kt$180f</ID>
+    <ID>MagicNumber:StandbyScreen.kt$4</ID>
+    <ID>MagicNumber:StandbyScreen.kt$40</ID>
+    <ID>MagicNumber:StandbyScreen.kt$420f</ID>
+    <ID>MagicNumber:TrustedSenderStore.kt$InMemoryTrustedSenderStore$80</ID>
+    <ID>MagicNumber:TvGitHubUpdater.kt$TvGitHubUpdater$100L</ID>
+    <ID>MagicNumber:TvGitHubUpdater.kt$TvGitHubUpdater$1024</ID>
+    <ID>MagicNumber:TvGitHubUpdater.kt$TvGitHubUpdater$1024.0</ID>
+    <ID>MagicNumber:TvGitHubUpdater.kt$TvGitHubUpdater$15_000</ID>
+    <ID>MagicNumber:TvGitHubUpdater.kt$TvGitHubUpdater$200</ID>
+    <ID>MagicNumber:TvGitHubUpdater.kt$TvGitHubUpdater$220</ID>
+    <ID>MagicNumber:TvGitHubUpdater.kt$TvGitHubUpdater$299</ID>
+    <ID>MagicNumber:TvGitHubUpdater.kt$TvGitHubUpdater$3</ID>
+    <ID>MagicNumber:TvGitHubUpdater.kt$TvGitHubUpdater$30_000</ID>
+    <ID>MagicNumber:TvGitHubUpdater.kt$TvGitHubUpdater$32</ID>
+    <ID>MagicNumber:TvGitHubUpdater.kt$TvGitHubUpdater$8_000</ID>
+    <ID>MagicNumber:UdpMediaReceiver.kt$UdpMediaReceiver$0x55</ID>
+    <ID>MagicNumber:UdpMediaReceiver.kt$UdpMediaReceiver$0xff</ID>
+    <ID>MagicNumber:UdpMediaReceiver.kt$UdpMediaReceiver$0xffff</ID>
+    <ID>MagicNumber:UdpMediaReceiver.kt$UdpMediaReceiver$0xffffffffL</ID>
+    <ID>MagicNumber:UdpMediaReceiver.kt$UdpMediaReceiver$1024</ID>
+    <ID>MagicNumber:UdpMediaReceiver.kt$UdpMediaReceiver$12</ID>
+    <ID>MagicNumber:UdpMediaReceiver.kt$UdpMediaReceiver$128</ID>
+    <ID>MagicNumber:UdpMediaReceiver.kt$UdpMediaReceiver$2048</ID>
+    <ID>MagicNumber:UdpMediaReceiver.kt$UdpMediaReceiver$24</ID>
+    <ID>MagicNumber:UdpMediaReceiver.kt$UdpMediaReceiver$4</ID>
+    <ID>MagicNumber:UdpMediaReceiver.kt$UdpMediaReceiver$4096</ID>
+    <ID>MagicNumber:UdpMediaReceiver.kt$UdpMediaReceiver$8</ID>
+    <ID>MagicNumber:VideoFramePacer.kt$VideoFramePacer$0.03</ID>
+    <ID>MagicNumber:VideoFramePacer.kt$VideoFramePacer$0.1</ID>
+    <ID>MagicNumber:VideoFramePacer.kt$VideoFramePacer$0.9</ID>
+    <ID>MagicNumber:VideoFramePacer.kt$VideoFramePacer$120_000_000L</ID>
+    <ID>MagicNumber:VideoFramePacer.kt$VideoFramePacer$150_000_000.0</ID>
+    <ID>MagicNumber:VideoFramePacer.kt$VideoFramePacer$1_000L</ID>
+    <ID>MagicNumber:VideoFramePacer.kt$VideoFramePacer$2.5</ID>
+    <ID>MagicNumber:VideoFramePacer.kt$VideoFramePacer$250_000_000L</ID>
+    <ID>MagicNumber:VideoFramePacer.kt$VideoFramePacer$5_000_000L</ID>
+    <ID>MagicNumber:WakeCecController.kt$WakeCecController$0x01000193</ID>
+    <ID>MagicNumber:WakeCecController.kt$WakeCecController$0xff</ID>
+    <ID>MagicNumber:WakeCecController.kt$WakeCecController$15</ID>
+    <ID>MagicNumber:WakeCecController.kt$WakeCecController$18</ID>
+    <ID>MagicNumber:WakeCecController.kt$WakeCecController$2</ID>
+    <ID>MagicNumber:WakeCecController.kt$WakeCecController$25</ID>
+    <ID>MagicNumber:WakeCecController.kt$WakeCecController$31</ID>
+    <ID>MagicNumber:WakeCecController.kt$WakeCecController$4</ID>
+    <ID>MagicNumber:WakeCecController.kt$WakeCecController$4_000L</ID>
+    <ID>MagicNumber:WakeCecController.kt$WakeCecController$6</ID>
+    <ID>MagicNumber:WakeCecController.kt$WakeCecController$60</ID>
+    <ID>MagicNumber:WakeCecController.kt$WakeCecController$7</ID>
+    <ID>MagicNumber:WakeCecController.kt$WakeCecController$8</ID>
+    <ID>MaxLineLength:AudioStreamPlayer.kt$AudioStreamPlayer$format.setByteBuffer("csd-1", ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(OPUS_PRE_SKIP_NS).apply { flip() })</ID>
+    <ID>MaxLineLength:AudioStreamPlayer.kt$AudioStreamPlayer$format.setByteBuffer("csd-2", ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(OPUS_SEEK_PREROLL_NS).apply { flip() })</ID>
+    <ID>MaxLineLength:AudioStreamPlayer.kt$AudioStreamPlayer.Companion$!info.isEncoder &amp;&amp; info.supportedTypes.any { it.equals(MediaFormat.MIMETYPE_AUDIO_OPUS, ignoreCase = true) }</ID>
+    <ID>MaxLineLength:CastProtocol.kt$CastProtocol$fun</ID>
+    <ID>MaxLineLength:CastProtocol.kt$CastProtocol$if (version != COMPAT_VERSION &amp;&amp; version != VERSION) throw IOException("Unsupported LanCast protocol version: $version")</ID>
+    <ID>MaxLineLength:CastProtocol.kt$CastProtocol.LegacyProtocolException$class</ID>
+    <ID>MaxLineLength:CastProtocol.kt$CastProtocol.Packet$class</ID>
+    <ID>MaxLineLength:CastProtocolTest.kt$CastProtocolTest$CastProtocol.write(DataOutputStream(output), CastProtocol.Packet(CastProtocol.Type.CONTROL, 0, 7L, byteArrayOf(1)))</ID>
+    <ID>MaxLineLength:CastProtocolTest.kt$CastProtocolTest$CastProtocol.write(DataOutputStream(output), CastProtocol.Packet(CastProtocol.Type.HELLO, 0, 0, ByteArray(0)), CastProtocol.LEGACY_VERSION)</ID>
+    <ID>MaxLineLength:CastProtocolTest.kt$CastProtocolTest$CastProtocol.write(DataOutputStream(output), CastProtocol.Packet(CastProtocol.Type.VIDEO, CastProtocol.FLAG_KEY_FRAME, 42L, payload))</ID>
+    <ID>MaxLineLength:CastReceiverServer.kt$CastReceiverServer$CastProtocol.Packet(CastProtocol.Type.REJECT, 0, 0, "This TV runs LanCast TV 1.1 or newer. Update LanCast for Windows.".toByteArray(Charsets.UTF_8))</ID>
+    <ID>MaxLineLength:CastReceiverServer.kt$CastReceiverServer$if</ID>
+    <ID>MaxLineLength:CastReceiverServer.kt$CastReceiverServer$if ((fps != 30 &amp;&amp; fps != 60 &amp;&amp; fps != 120) || !bitrateMbps.isFinite() || bitrateMbps !in 2.0..100.0) throw IOException("Invalid stream quality settings")</ID>
+    <ID>MaxLineLength:CastReceiverServer.kt$CastReceiverServer$if ((packet.flags and allowedVideoFlags.inv()) != 0 || !configured.get() || packet.payload.isEmpty() || packet.payload.size &gt; MAX_VIDEO_PACKET) throw IOException("Invalid or unconfigured video frame")</ID>
+    <ID>MaxLineLength:CastReceiverServer.kt$CastReceiverServer$if ((packet.flags and allowedVideoFlags.inv()) != 0 || !configured.get() || packet.payload.size &lt;= 4) throw IOException("Invalid video fragment")</ID>
+    <ID>MaxLineLength:CastReceiverServer.kt$CastReceiverServer$if (acc.size() + sliceLen &gt; MAX_VIDEO_PACKET) throw IOException("Reassembled video frame exceeds limit")</ID>
+    <ID>MaxLineLength:CastReceiverServer.kt$CastReceiverServer$if (fragCount &lt;= 0 || fragCount &gt; 256 || fragIdx &gt;= fragCount) throw IOException("Invalid video fragment header")</ID>
+    <ID>MaxLineLength:CastReceiverServer.kt$CastReceiverServer$if (packet.flags != 0 || packet.payload.isEmpty() || packet.payload.size &gt; MAX_CONFIG_PACKET) throw IOException("Invalid CONTROL packet")</ID>
+    <ID>MaxLineLength:CastReceiverServer.kt$CastReceiverServer$if (packet.flags != 0 || packet.payload.isEmpty() || packet.payload.size &gt; MAX_CONFIG_PACKET) throw IOException("Invalid stream configuration packet")</ID>
+    <ID>MaxLineLength:CastReceiverServer.kt$CastReceiverServer$if (packet.flags != 0 || packet.payload.isNotEmpty()) throw IOException("Invalid DISCONNECT packet")</ID>
+    <ID>MaxLineLength:CastReceiverServer.kt$CastReceiverServer$if (packet.flags !in 0..CastProtocol.FLAG_WINDOWS_ORIGIN_PING || packet.payload.isNotEmpty()) throw IOException("Invalid PING packet")</ID>
+    <ID>MaxLineLength:CastReceiverServer.kt$CastReceiverServer$if (packet.flags !in 0..CastProtocol.FLAG_WINDOWS_ORIGIN_PING || packet.payload.isNotEmpty()) throw IOException("Invalid PONG packet")</ID>
+    <ID>MaxLineLength:CastReceiverServer.kt$CastReceiverServer$if (width !in 64..4096 || height !in 64..4096 || width % 2 != 0 || height % 2 != 0) throw IOException("Invalid stream dimensions")</ID>
+    <ID>MaxLineLength:CastReceiverServer.kt$CastReceiverServer$onVideo(fullFrame, fragmentTimestampUs, (fragmentFlags and CastProtocol.FLAG_KEY_FRAME) != 0)</ID>
+    <ID>MaxLineLength:CastReceiverServer.kt$CastReceiverServer$synchronized(session.lock) { CastProtocol.writeSealed(session.output, session.cipher, type, flags, timestampUs, payload) }</ID>
+    <ID>MaxLineLength:CastReceiverServer.kt$CastReceiverServer$throw IOException("Unsupported audio format $audioCodec ($audioChannels ch); expected ${audioCodecs.joinToString("/")} 2/6/8 ch at 48 kHz")</ID>
+    <ID>MaxLineLength:CastReceiverServer.kt$CastReceiverServer$try</ID>
+    <ID>MaxLineLength:CastReceiverServer.kt$CastReceiverServer$try { writeSecure(session, CastProtocol.Type.DISCONNECT, 0, 0, ByteArray(0)) } catch (_: IOException) { }</ID>
+    <ID>MaxLineLength:CastReceiverServer.kt$CastReceiverServer$val fragCount = ((packet.payload[2].toInt() and 0xff) shl 8) or (packet.payload[3].toInt() and 0xff)</ID>
+    <ID>MaxLineLength:CastReceiverServer.kt$CastReceiverServer$val fragIdx = ((packet.payload[0].toInt() and 0xff) shl 8) or (packet.payload[1].toInt() and 0xff)</ID>
+    <ID>MaxLineLength:CastReceiverServer.kt$CastReceiverServer$val packet = CastProtocol.Packet(sealed.type, sealed.flags, sealed.timestampUs, session.inbound.open(sealed.header, sealed.payload))</ID>
+    <ID>MaxLineLength:CastReceiverServer.kt$CastReceiverServer$val pinger = Executors.newSingleThreadScheduledExecutor { runnable -&gt; Thread(runnable, "LanCast-Ping").apply { isDaemon = true } }</ID>
+    <ID>MaxLineLength:CastReceiverServer.kt$CastReceiverServer$val session = ReceiverHandshake(pinManager, trustStore, receiverId, receiverNameProvider(), codecs, audioCodecs).run(input, output)</ID>
+    <ID>MaxLineLength:CastReceiverServer.kt$CastReceiverServer$writeSecure(liveSession, CastProtocol.Type.STATS, 0, 0, statsJson.toString().toByteArray(Charsets.UTF_8))</ID>
+    <ID>MaxLineLength:CastReceiverServer.kt$CastReceiverServer.LiveSession$private</ID>
+    <ID>MaxLineLength:CastSurfaceScreen.kt$"${width}×${height} · $codecLabel · $audioLabel · ${fps.toInt()} FPS · ${"%.1f".format(bitrateMbps)} Mbps · $latencyLabel · dec ${"%.1f".format(decodeMs)} ms · jit ${"%.1f".format(p95JitterMs)} ms · AV $avLabel · drop $droppedFrames"</ID>
+    <ID>MaxLineLength:CastSurfaceScreen.kt$"A/V: ${if (syncOffsetMs &gt;= 0) "+$syncOffsetMs" else "$syncOffsetMs"} ms · vBuf $videoQueueDepth · aBuf ${audioBufferMs}ms · xrun $audioUnderruns"</ID>
+    <ID>MaxLineLength:CastSurfaceScreen.kt$"Up/Down: quality · Left/Right: scale · Play/Pause: pause · OK: hide/show HUD (auto-hides in 4.5s)"</ID>
+    <ID>MaxLineLength:CastSurfaceScreen.kt$&lt;no name provided&gt;$override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int)</ID>
+    <ID>MaxLineLength:CastSurfaceScreen.kt$Button</ID>
+    <ID>MaxLineLength:CastSurfaceScreen.kt$Text("LanCast · Encrypted LAN Stream", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)</ID>
+    <ID>MaxLineLength:CastSurfaceScreen.kt$Text("PRIVACY SHIELD ACTIVE", color = Color(0xFF9CA5FF).copy(alpha = alpha), fontSize = 15.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)</ID>
+    <ID>MaxLineLength:CastSurfaceScreen.kt$Text("Screen hidden · press Play on the remote or Ctrl+Shift+P on your PC to resume", color = Color(0xFFC0C3D4).copy(alpha = alpha), fontSize = 16.sp)</ID>
+    <ID>MaxLineLength:CastSurfaceScreen.kt$Text("Stream paused", color = Color.White.copy(alpha = alpha), fontSize = 34.sp, fontWeight = FontWeight.SemiBold)</ID>
+    <ID>MaxLineLength:CastSurfaceScreen.kt$if (decodedFrames == 0L &amp;&amp; width &gt; 0) "$status · Waiting for first video frame…" else status</ID>
+    <ID>MaxLineLength:CastSurfaceScreen.kt$val avLabel = measuredAvOffsetMs?.let { "${if (it &gt;= 0) "+" else ""}${"%.0f".format(it)} ms" } ?: "n/a"</ID>
+    <ID>MaxLineLength:CastSurfaceScreen.kt$val offsetX = if (!burnInMode) 0.dp else when (driftStep) { 0 -&gt; (-42).dp; 1 -&gt; 42.dp; 2 -&gt; 28.dp; else -&gt; (-28).dp }</ID>
+    <ID>MaxLineLength:CastSurfaceScreen.kt$val offsetY = if (!burnInMode) 0.dp else when (driftStep) { 0 -&gt; (-24).dp; 1 -&gt; (-18).dp; 2 -&gt; 24.dp; else -&gt; 18.dp }</ID>
+    <ID>MaxLineLength:HardwareVideoDecoder.kt$HardwareVideoDecoder$decoder = if (codecName == null) MediaCodec.createDecoderByType(mime) else MediaCodec.createByCodecName(codecName)</ID>
+    <ID>MaxLineLength:HardwareVideoDecoder.kt$HardwareVideoDecoder$if</ID>
+    <ID>MaxLineLength:HardwareVideoDecoder.kt$HardwareVideoDecoder$try { decoder.setVideoScalingMode(MediaCodec.VIDEO_SCALING_MODE_SCALE_TO_FIT) } catch (_: Exception) { }</ID>
+    <ID>MaxLineLength:HardwareVideoDecoder.kt$HardwareVideoDecoder.&lt;no name provided&gt;$if</ID>
+    <ID>MaxLineLength:HardwareVideoDecoder.kt$HardwareVideoDecoder.Companion$!info.isEncoder &amp;&amp; info.supportedTypes.any { it.equals(MediaFormat.MIMETYPE_VIDEO_HEVC, ignoreCase = true) }</ID>
+    <ID>MaxLineLength:LocalNetworkInfo.kt$LocalNetworkInfo$val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return null</ID>
+    <ID>MaxLineLength:MainActivity.kt$MainActivity$RemoteCommand.TOGGLE_PAUSE -&gt; handleRemote(if (uiState.paused) RemoteCommand.RESUME else RemoteCommand.PAUSE)</ID>
+    <ID>MaxLineLength:MainActivity.kt$MainActivity$if</ID>
+    <ID>MaxLineLength:MainActivity.kt$MainActivity$networkCallback?.let { cb -&gt; try { connectivityManager?.unregisterNetworkCallback(cb) } catch (_: Exception) { } }</ID>
+    <ID>MaxLineLength:MainActivity.kt$MainActivity$onStatus = { message -&gt; runOnUiThread { uiState = uiState.copy(status = message, pin = pinManager.currentPin) } }</ID>
+    <ID>MaxLineLength:MainActivity.kt$MainActivity$runOnUiThread { uiState = uiState.copy(status = "Video connected; audio unavailable: ${e.message ?: "AudioTrack error"}") }</ID>
+    <ID>MaxLineLength:MainActivity.kt$MainActivity$uiState = uiState.copy(trustedSenders = emptyList(), status = "All trusted PCs forgotten. They will need the PIN next time.")</ID>
+    <ID>MaxLineLength:MainActivity.kt$MainActivity$val</ID>
+    <ID>MaxLineLength:MainActivity.kt$MainActivity$val idle = if (graceful) "Waiting for a Windows sender on port 8989" else "Connection lost. Waiting for the PC to reconnect…"</ID>
+    <ID>MaxLineLength:MainActivity.kt$MainActivity.&lt;no name provided&gt;$override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities)</ID>
+    <ID>MaxLineLength:PreferencesTrustedSenderStore.kt$PreferencesTrustedSenderStore$existing.take((existing.size - TrustedSenderStore.MAX_TRUSTED + 1).coerceAtLeast(0)).forEach { editor.remove(it.senderId) }</ID>
+    <ID>MaxLineLength:PreferencesTrustedSenderStore.kt$PreferencesTrustedSenderStore$require(TrustedSenderStore.ID_PATTERN.matches(senderId) &amp;&amp; token.size == TrustedSenderStore.TOKEN_BYTES) { "Invalid trust entry" }</ID>
+    <ID>MaxLineLength:PreferencesTrustedSenderStore.kt$PreferencesTrustedSenderStore$val value = JSONObject().put("name", name.take(80)).put("token", Hex.encode(token)).put("pairedAt", System.currentTimeMillis())</ID>
+    <ID>MaxLineLength:PreferencesTrustedSenderStore.kt$PreferencesTrustedSenderStore.Companion$prefs.getString("receiver_id", null)?.takeIf { TrustedSenderStore.ID_PATTERN.matches(it) }?.let { return it }</ID>
+    <ID>MaxLineLength:ReceiverHandshake.kt$ReceiverHandshake$CastProtocol.writeSealed(output, outbound, CastProtocol.Type.ACCEPT, 0, 0, accept.toString().toByteArray(Charsets.UTF_8))</ID>
+    <ID>MaxLineLength:ReceiverHandshake.kt$ReceiverHandshake$Spake2.AuthMode.TOKEN -&gt; knownToken ?: reject(output, "This TV does not trust this PC. Pair again with the PIN.")</ID>
+    <ID>MaxLineLength:ReceiverHandshake.kt$ReceiverHandshake$if</ID>
+    <ID>MaxLineLength:ReceiverHandshake.kt$ReceiverHandshake$if (pinManager.isLocked()) reject(output, "PIN temporarily locked after too many attempts. Try again shortly.")</ID>
+    <ID>MaxLineLength:ReceiverHandshake.kt$ReceiverHandshake$return try { JSONObject(String(packet.payload, Charsets.UTF_8)) } catch (_: Exception) { reject(output, "Invalid pairing request") }</ID>
+    <ID>MaxLineLength:ReceiverHandshake.kt$ReceiverHandshake$try { CastProtocol.write(output, CastProtocol.Packet(CastProtocol.Type.REJECT, 0, 0, reason.toByteArray(Charsets.UTF_8))) } catch (_: IOException) { }</ID>
+    <ID>MaxLineLength:ReceiverHandshake.kt$ReceiverHandshake$val validProtocol = requestedProtocol == CastProtocol.VERSION || requestedProtocol == CastProtocol.COMPAT_VERSION</ID>
+    <ID>MaxLineLength:ReceiverHandshakeTest.kt$ReceiverHandshakeTest$private</ID>
+    <ID>MaxLineLength:ReceiverHandshakeTest.kt$ReceiverHandshakeTest$send(link, CastProtocol.Type.HELLO, JSONObject().put("protocol", 2).put("senderId", senderId).put("senderName", "Test PC"))</ID>
+    <ID>MaxLineLength:ReceiverHandshakeTest.kt$ReceiverHandshakeTest$send(link, CastProtocol.Type.PAKE, JSONObject().put("auth", mode.wire).put("share", Hex.encode(party.publicShare)).put("remember", remember))</ID>
+    <ID>MaxLineLength:ReceiverHandshakeTest.kt$ReceiverHandshakeTest$val (first, tvFirst) = runBoth(handshake) { sender(it, "sender-test-0001", Spake2.AuthMode.PIN, pins.currentPin.toByteArray(), true) }</ID>
+    <ID>MaxLineLength:ReceiverHandshakeTest.kt$ReceiverHandshakeTest$val (result, _) = runBoth(handshake) { sender(it, "sender-test-0003", Spake2.AuthMode.TOKEN, ByteArray(32), false) }</ID>
+    <ID>MaxLineLength:ReceiverHandshakeTest.kt$ReceiverHandshakeTest$val (result, tv) = runBoth(handshake) { sender(it, "sender-test-0002", Spake2.AuthMode.PIN, wrong.toByteArray(), false) }</ID>
+    <ID>MaxLineLength:ReceiverHandshakeTest.kt$ReceiverHandshakeTest$val (second, tvSecond) = runBoth(handshake) { sender(it, "sender-test-0001", Spake2.AuthMode.TOKEN, token, true) }</ID>
+    <ID>MaxLineLength:ReceiverHandshakeTest.kt$ReceiverHandshakeTest$val handshake = ReceiverHandshake(PairingPinManager(), InMemoryTrustedSenderStore(), "receiver-test-0001", "Test TV", listOf("h264"))</ID>
+    <ID>MaxLineLength:ReceiverHandshakeTest.kt$ReceiverHandshakeTest$val handshake = ReceiverHandshake(pins, InMemoryTrustedSenderStore(), "receiver-test-0001", "Test TV", listOf("h264"))</ID>
+    <ID>MaxLineLength:ReceiverHandshakeTest.kt$ReceiverHandshakeTest$val opened = PacketCipher(result.keys.receiverToSenderKey, result.keys.receiverToSenderNonce).open(accept.header, accept.payload)</ID>
+    <ID>MaxLineLength:ReceiverHandshakeTest.kt$ReceiverHandshakeTest$val result = party.finish(Hex.decode(JSONObject(String(reply.payload)).getString("share")), senderId, "receiver-test-0001")</ID>
+    <ID>MaxLineLength:ReceiverHandshakeTest.kt$ReceiverHandshakeTest$val tv = pool.submit&lt;Result&lt;ReceiverHandshake.Session&gt;&gt; { runCatching { handshake.run(link.tvInput, link.tvOutput) } }</ID>
+    <ID>MaxLineLength:SecurityVectorsTest.kt$SecurityVectorsTest$.</ID>
+    <ID>MaxLineLength:SecurityVectorsTest.kt$SecurityVectorsTest$assertEquals(vectors.getString("pinScalar"), Spake2.passwordScalar(Spake2.AuthMode.PIN, "0427".toByteArray()).toString(16).padStart(64, '0'))</ID>
+    <ID>MaxLineLength:SecurityVectorsTest.kt$SecurityVectorsTest$assertEquals(vectors.getString("tokenScalar"), Spake2.passwordScalar(Spake2.AuthMode.TOKEN, hex("tokenHex")).toString(16).padStart(64, '0'))</ID>
+    <ID>MaxLineLength:SecurityVectorsTest.kt$SecurityVectorsTest$try { PacketCipher(key, prefix).open(tampered, sealed); fail("tampered header accepted") } catch (_: SecurityException) { }</ID>
+    <ID>MaxLineLength:SecurityVectorsTest.kt$SecurityVectorsTest$try { party.finish(ByteArray(65), "sender-0001", "receiver-0001"); fail("zero share accepted") } catch (_: SecurityException) { }</ID>
+    <ID>MaxLineLength:SecurityVectorsTest.kt$SecurityVectorsTest$val</ID>
+    <ID>MaxLineLength:SecurityVectorsTest.kt$SecurityVectorsTest$val receiver = Spake2.Party(Spake2.Role.RECEIVER, Spake2.AuthMode.PIN, pin, BigInteger(vectors.getString("receiverScalar"), 16))</ID>
+    <ID>MaxLineLength:SecurityVectorsTest.kt$SecurityVectorsTest$val sender = Spake2.Party(Spake2.Role.SENDER, Spake2.AuthMode.PIN, pin, BigInteger(vectors.getString("senderScalar"), 16))</ID>
+    <ID>MaxLineLength:Spake2.kt$Hex$bytes.forEach { append(Character.forDigit((it.toInt() shr 4) and 0xf, 16)); append(Character.forDigit(it.toInt() and 0xf, 16)) }</ID>
+    <ID>MaxLineLength:Spake2.kt$Hex$require(hex.length % 2 == 0 &amp;&amp; hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) { "Invalid hex value" }</ID>
+    <ID>MaxLineLength:Spake2.kt$Spake2$val digest = sha256(concat(CONTEXT.toByteArray(Charsets.UTF_8), byteArrayOf(0), mode.wire.toByteArray(Charsets.UTF_8), byteArrayOf(0), password))</ID>
+    <ID>MaxLineLength:Spake2.kt$Spake2$val point = try { curve.decodePoint(bytes) } catch (e: Exception) { throw SecurityException("Peer sent an invalid SPAKE2 share") }</ID>
+    <ID>MaxLineLength:StandbyScreen.kt$"Keep the TV and PC on the same Wi-Fi. If discovery is blocked, enter the address and four-digit PIN shown on the left. Trusted PCs reconnect without a PIN."</ID>
+    <ID>MaxLineLength:StandbyScreen.kt$Text(if (availableUpdateVersion != null) "Install v$availableUpdateVersion update" else "Check for TV app update")</ID>
+    <ID>MaxLineLength:TrustedSenderStore.kt$InMemoryTrustedSenderStore$require(TrustedSenderStore.ID_PATTERN.matches(senderId) &amp;&amp; token.size == TrustedSenderStore.TOKEN_BYTES) { "Invalid trust entry" }</ID>
+    <ID>MaxLineLength:TvGitHubUpdater.kt$TvGitHubUpdater$"Open TV Settings → Apps → Special app access → Install unknown apps, allow LanCast, then check again."</ID>
+    <ID>MaxLineLength:TvGitHubUpdater.kt$TvGitHubUpdater$if</ID>
+    <ID>MaxLineLength:TvGitHubUpdater.kt$TvGitHubUpdater$if (connection.responseCode !in 200..299) throw IllegalStateException("APK download failed with HTTP ${connection.responseCode}")</ID>
+    <ID>MaxLineLength:TvGitHubUpdater.kt$TvGitHubUpdater$if (connection.responseCode !in 200..299) throw IllegalStateException("GitHub returned HTTP ${connection.responseCode}")</ID>
+    <ID>MaxLineLength:TvGitHubUpdater.kt$TvGitHubUpdater$val assets = release.optJSONArray("assets") ?: throw IllegalStateException("The latest release has no APK assets")</ID>
+    <ID>MaxLineLength:TvGitHubUpdater.kt$TvGitHubUpdater$val settingsIntent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}"))</ID>
+    <ID>MaxLineLength:UdpMediaReceiver.kt$UdpMediaReceiver$for (j in p.indices) if (j &lt; recovered.size) recovered[j] = (recovered[j].toInt() xor p[j].toInt()).toByte()</ID>
+    <ID>MaxLineLength:UdpMediaReceiver.kt$UdpMediaReceiver$if</ID>
+    <ID>MaxLineLength:UdpMediaReceiverTest.kt$UdpMediaReceiverTest$if (i !in 40 until 100) sender.send(DatagramPacket(datagram, datagram.size, InetAddress.getLoopbackAddress(), port))</ID>
+    <ID>MaxLineLength:UdpMediaReceiverTest.kt$UdpMediaReceiverTest$seqs.forEach { seq -&gt; sender.send(DatagramPacket(sealed[seq - 1], sealed[seq - 1].size, InetAddress.getLoopbackAddress(), receiver.boundPort)) }</ID>
+    <ID>NestedBlockDepth:AudioStreamPlayer.kt$AudioStreamPlayer$private fun opusPlaybackLoop(audioTrack: AudioTrack)</ID>
+    <ID>NestedBlockDepth:CastReceiverServer.kt$CastReceiverServer$private fun acceptLoop()</ID>
+    <ID>NestedBlockDepth:CastReceiverServer.kt$CastReceiverServer$private fun handleClient(socket: Socket, onPaired: () -&gt; Unit): Boolean</ID>
+    <ID>NestedBlockDepth:HardwareVideoDecoder.kt$HardwareVideoDecoder$private fun createConfiguredDecoder( mime: String, videoWidth: Int, videoHeight: Int, target: Surface, callback: MediaCodec.Callback?, handler: Handler? ): MediaCodec</ID>
+    <ID>NestedBlockDepth:HardwareVideoDecoder.kt$HardwareVideoDecoder$private fun drainOutputLegacy(codec: MediaCodec, info: MediaCodec.BufferInfo)</ID>
+    <ID>NestedBlockDepth:LocalNetworkInfo.kt$LocalNetworkInfo$private fun fromNetworkInterfaces(): Ipv4Link?</ID>
+    <ID>NestedBlockDepth:TvGitHubUpdater.kt$TvGitHubUpdater$private fun downloadFile(url: String, target: File, onProgress: (String) -&gt; Unit)</ID>
+    <ID>NestedBlockDepth:UdpMediaReceiver.kt$UdpMediaReceiver$private fun ingestShard( frameId: Int, shardIndex: Int, shardCount: Int, fecBlockId: Int, fecBlockSize: Int, flags: Int, timestampUs: Long, payload: ByteArray )</ID>
+    <ID>ReturnCount:AudioStreamPlayer.kt$AudioStreamPlayer$fun enqueue(data: ByteArray, timestampUs: Long)</ID>
+    <ID>ReturnCount:CastReceiverServer.kt$CastReceiverServer$private fun handleClient(socket: Socket, onPaired: () -&gt; Unit): Boolean</ID>
+    <ID>ReturnCount:HardwareVideoDecoder.kt$HardwareVideoDecoder$fun queueFrame(data: ByteArray, ptsUs: Long, keyFrame: Boolean)</ID>
+    <ID>ReturnCount:LocalNetworkInfo.kt$LocalNetworkInfo$@Suppress("DEPRECATION") private fun fromWifiManager(context: Context): Ipv4Link?</ID>
+    <ID>ReturnCount:LocalNetworkInfo.kt$LocalNetworkInfo$fun findLocalIpv4(context: Context): Ipv4Link?</ID>
+    <ID>ReturnCount:LocalNetworkInfo.kt$LocalNetworkInfo$fun networkSummary(context: Context): String</ID>
+    <ID>ReturnCount:LocalNetworkInfo.kt$LocalNetworkInfo$private fun fromConnectivityManager(context: Context): Ipv4Link?</ID>
+    <ID>ReturnCount:LocalNetworkInfo.kt$LocalNetworkInfo$private fun fromNetworkInterfaces(): Ipv4Link?</ID>
+    <ID>ReturnCount:ReceiverHandshakeTest.kt$ReceiverHandshakeTest$private fun sender(link: Link, senderId: String, mode: Spake2.AuthMode, password: ByteArray, remember: Boolean): Pair&lt;JSONObject?, String?&gt;</ID>
+    <ID>ReturnCount:TvGitHubUpdater.kt$TvGitHubUpdater$private fun compareVersions(left: String, right: String): Int</ID>
+    <ID>ReturnCount:UdpMediaReceiver.kt$UdpMediaReceiver$private fun ingestShard( frameId: Int, shardIndex: Int, shardCount: Int, fecBlockId: Int, fecBlockSize: Int, flags: Int, timestampUs: Long, payload: ByteArray )</ID>
+    <ID>SwallowedException:CastReceiverServer.kt$CastReceiverServer$e: ReceiverHandshake.ProbeCompleted</ID>
+    <ID>SwallowedException:PacketCipher.kt$PacketCipher$e: AEADBadTagException</ID>
+    <ID>SwallowedException:PacketCipher.kt$PacketCipher$e: javax.crypto.BadPaddingException</ID>
+    <ID>SwallowedException:Spake2.kt$Spake2$e: Exception</ID>
+    <ID>ThrowsCount:CastProtocol.kt$CastProtocol$@Throws(IOException::class) fun read(input: DataInputStream): Packet?</ID>
+    <ID>ThrowsCount:CastReceiverServer.kt$CastReceiverServer$private fun handleClient(socket: Socket, onPaired: () -&gt; Unit): Boolean</ID>
+    <ID>ThrowsCount:PacketCipher.kt$PacketCipher$fun open(header: ByteArray, sealed: ByteArray): ByteArray</ID>
+    <ID>ThrowsCount:TvGitHubUpdater.kt$TvGitHubUpdater$private fun downloadFile(url: String, target: File, onProgress: (String) -&gt; Unit)</ID>
+    <ID>ThrowsCount:TvGitHubUpdater.kt$TvGitHubUpdater$private fun downloadLatestApk(activity: Activity, onProgress: (String) -&gt; Unit): File?</ID>
+    <ID>TooGenericExceptionCaught:CastReceiverServer.kt$CastReceiverServer$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:HardwareVideoDecoder.kt$HardwareVideoDecoder$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:MainActivity.kt$MainActivity$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:Spake2.kt$Spake2$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:TvGitHubUpdater.kt$TvGitHubUpdater$e: Exception</ID>
+    <ID>TooManyFunctions:AudioStreamPlayer.kt$AudioStreamPlayer</ID>
+    <ID>TooManyFunctions:HardwareVideoDecoder.kt$HardwareVideoDecoder</ID>
+    <ID>TooManyFunctions:MainActivity.kt$MainActivity : ComponentActivity</ID>
+    <ID>UseCheckOrError:AudioStreamPlayer.kt$AudioStreamPlayer$throw IllegalStateException("Android could not initialize audio output")</ID>
+    <ID>UseCheckOrError:HardwareVideoDecoder.kt$HardwareVideoDecoder$throw lastError ?: IllegalStateException("No compatible decoder available for $mime")</ID>
+    <ID>UseCheckOrError:TvGitHubUpdater.kt$TvGitHubUpdater$throw IllegalStateException("APK download failed with HTTP ${connection.responseCode}")</ID>
+    <ID>UseCheckOrError:TvGitHubUpdater.kt$TvGitHubUpdater$throw IllegalStateException("APK exceeded the safe download limit")</ID>
+    <ID>UseCheckOrError:TvGitHubUpdater.kt$TvGitHubUpdater$throw IllegalStateException("APK is larger than the safe download limit")</ID>
+    <ID>UseCheckOrError:TvGitHubUpdater.kt$TvGitHubUpdater$throw IllegalStateException("GitHub returned HTTP ${connection.responseCode}")</ID>
+    <ID>UseCheckOrError:TvGitHubUpdater.kt$TvGitHubUpdater$throw IllegalStateException("No compatible APK was attached to the latest release")</ID>
+    <ID>UseCheckOrError:TvGitHubUpdater.kt$TvGitHubUpdater$throw IllegalStateException("Release asset URL is not trusted")</ID>
+    <ID>UseCheckOrError:TvGitHubUpdater.kt$TvGitHubUpdater$throw IllegalStateException("The latest release has no APK assets")</ID>
+  </CurrentIssues>
+</SmellBaseline>

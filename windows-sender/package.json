@@ -11,7 +11,7 @@
     "dev:electron": "concurrently -k \"vite --host 0.0.0.0\" \"tsc -p electron/tsconfig.json --watch\" \"wait-on http://127.0.0.1:5173 dist-electron/electron/main.js && electron .\"",
     "build": "vite build",
     "build:electron": "node scripts/generate-icons.mjs && tsc -p electron/tsconfig.json && vite build",
-    "lint": "tsc -p tsconfig.json --noEmit",
+    "lint": "oxlint src electron shared scripts tests",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p electron/tsconfig.json --noEmit",
     "test": "vitest run",
     "test:v3": "vitest run .node.test.ts",
@@ -37,6 +37,7 @@
     "concurrently": "10.1.0",
     "electron": "45.6.1",
     "electron-builder": "26.18.0",
+    "oxlint": "^1.98.0",
     "typescript": "7.0.2",
     "vite": "8.4.1",
     "vitest": "5.1.2",
@@ -80,14 +81,20 @@
     "mac": {
       "icon": "build/icon.png",
       "category": "public.app-category.utilities",
-      "target": ["dmg", "zip"],
+      "target": [
+        "dmg",
+        "zip"
+      ],
       "artifactName": "LanCast-macOS-${arch}-${version}.${ext}"
     },
     "linux": {
       "icon": "build/icon.png",
       "category": "Utility",
       "maintainer": "LanCast contributors <royokola3@gmail.com>",
-      "target": ["AppImage", "deb"],
+      "target": [
+        "AppImage",
+        "deb"
+      ],
       "artifactName": "LanCast-Linux-${arch}-${version}.${ext}"
     }
   }

@@ -2,6 +2,11 @@
 
 All notable changes to LanCast are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+- **Linting in CI.** The sender is linted with oxlint (`npm run lint`), which replaces the old `lint` script that only ran `tsc`. typescript-eslint does not support TypeScript 7 yet. The TV app runs detekt with a baseline of the 413 findings that existed when it was added, almost all magic numbers and long lines, so only new findings fail the build. One unused constant (`STATS_WINDOW_NS`) and one unused test import were removed.
+
 ## [2.0.5] 2026-12-18
 
 ### Fixed

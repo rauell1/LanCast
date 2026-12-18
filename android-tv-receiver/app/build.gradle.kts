@@ -2,6 +2,7 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.detekt)
 }
 
 android {
@@ -81,4 +82,11 @@ dependencies {
     // The real org.json, so unit tests can exercise the pairing handshake off-device.
     testImplementation(libs.org.json)
     androidTestImplementation(libs.androidx.test.ext.junit)
+}
+
+detekt {
+    buildUponDefaultConfig = true
+    // Findings that existed when detekt was added; new code must not add to them.
+    baseline = file("detekt-baseline.xml")
+    source.setFrom("src/main/java", "src/test/java")
 }
