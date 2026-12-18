@@ -14,6 +14,7 @@ import { TrustStore } from "./trustStore";
 import { checkGitHubRelease, downloadReleaseAsset } from "./updater";
 import { VirtualDisplayManager } from "./virtualDisplay";
 import { sendWakeOnLan } from "./wakeOnLan";
+import { parseSmokeTarget } from "./smokeTest";
 import { encodeHidEvent, type HidInputEvent } from "../shared/hidInput";
 import type { AppPrefs, CastStatus, ConnectedReceiver, MediaDropRequest, TransportMode, TrayCommand } from "../src/types";
 
@@ -21,6 +22,11 @@ let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let isQuitting = false;
 let appPrefs: AppPrefs = { launchOnStartup: false, minimizeToTray: false };
+const smokeTarget = parseSmokeTarget(process.env.LANCAST_SMOKE_TEST);
+if (smokeTarget) {
+  // Keep smoke runs away from the user's real settings, trusted TVs and saved profiles.
+  app.setPath("userData", path.join(app.getPath("temp"), `lancast-smoke-${process.pid}`));
+}
 const discovery = new ReceiverDiscovery();
 const captureController = new CaptureSourceController();
 const multiCast = new MultiCastManager();
@@ -95,6 +101,7 @@ function refreshTrayMenu(): void {
 
 function publishStatus(status: CastStatus): void {
   lastPrimaryStatus = status;
+  if (smokeTarget) console.log(`[status] connected=${status.connected} paired=${status.paired} ${status.message}`);
   const connectedReceivers: ConnectedReceiver[] = [];
   if (status.paired && status.receiverId && status.receiverName) {
     connectedReceivers.push({
@@ -172,6 +179,10 @@ function createWindow(): void {
     mainWindow.webContents.postMessage("cast:mediaPort", null, [port2]);
   });
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  if (smokeTarget) {
+    // Surface renderer logs on stdout so CI shows why a smoke run failed.
+    mainWindow.webContents.on("console-message", (event) => console.log(`[renderer] ${event.message}`));
+  }
   mainWindow.on("minimize", () => {
     // Only hide to tray when actively casting; otherwise minimize normally to the taskbar.
     if (trayState.casting && tray) mainWindow?.hide();
@@ -201,6 +212,7 @@ function createTray(): void {
 }
 
 function registerIpc(): void {
+  ipcMain.handle("smoke:getTarget", async () => smokeTarget);
   ipcMain.handle("sources:list", async () => captureController.listSources());
   ipcMain.handle("sources:select", async (_event, id: unknown) => {
     if (typeof id !== "string") throw new Error("Invalid capture source.");

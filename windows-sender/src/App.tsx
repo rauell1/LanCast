@@ -226,6 +226,7 @@ export default function App() {
   const swappingRef = useRef(false);
   const userStoppedRef = useRef(false);
   const autoConnectTriedRef = useRef(false);
+  const smokeModeRef = useRef(false);
   const lastTvUnderrunsRef = useRef(0);
   settingsRef.current = settings;
   selectedSourceRef.current = selectedSourceId;
@@ -249,7 +250,8 @@ export default function App() {
     try {
       const next = await window.lancast.sources.list();
       setSources(next);
-      setSelectedSourceId((current) => current && next.some((source) => source.id === current) ? current : next.find((source) => source.kind === "screen")?.id ?? next[0]?.id ?? "");
+      // The built-in test pattern is never in the OS source list, so keep it selected across refreshes.
+      setSelectedSourceId((current) => current && (current === TEST_PATTERN_SOURCE_ID || next.some((source) => source.id === current)) ? current : next.find((source) => source.kind === "screen")?.id ?? next[0]?.id ?? "");
       if (next.length === 0) setNotice("Windows did not report any capturable screens or windows.");
     } catch (error) { setNotice(`Could not list capture sources: ${messageOf(error)}`); }
   }, []);
@@ -511,6 +513,9 @@ export default function App() {
       const current = statusRef.current;
       if (!capture) return;
       const stats = capture.takeStats();
+      if (smokeModeRef.current) {
+        console.log(`[smoke] pipeline=${capture.capturePipeline} codec=${capture.codec} ${JSON.stringify(stats)}`);
+      }
       const bitrateBps = Math.max(100_000, capture.bitrateMbps * 1_000_000);
       const socketQueueMs = (current.socketBufferedBytes * 8 / bitrateBps) * 1_000;
       setTelemetry((prev) => {
@@ -874,6 +879,24 @@ export default function App() {
       setNotice(`Could not start casting: ${messageOf(error)}`);
     }
   }, [selectedSourceId, captureReady]);
+
+  useEffect(() => {
+    if (smokeModeRef.current && notice) console.log(`[notice] ${notice}`);
+  }, [notice]);
+
+  // Packaged-app smoke test: pair with the local fake TV and cast the test pattern (see electron/smokeTest.ts).
+  useEffect(() => {
+    let active = true;
+    void window.lancast.smoke?.getTarget().then((target) => {
+      if (!active || !target) return;
+      smokeModeRef.current = true;
+      autoConnectTriedRef.current = true;
+      setSelectedSourceId(TEST_PATTERN_SOURCE_ID);
+      void connectToHost(target.host, target.port, { pin: target.pin });
+    }).catch(() => undefined);
+    return () => { active = false; };
+    // Runs once on launch; connectToHost reads live state through refs.
+  }, []);
 
   // Auto-connect to a trusted discovered TV (or last remembered TV) on launch.
   useEffect(() => {

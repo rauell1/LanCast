@@ -36,6 +36,9 @@ jobs:
       - name: Package portable EXE and NSIS installer
         working-directory: windows-sender
         run: npm run dist:win
+      - name: Smoke test the packaged app (pairs with a fake TV and checks video arrives)
+        working-directory: windows-sender
+        run: npm run smoke:packaged
       - name: Upload Windows packages
         uses: actions/upload-artifact@v4
         with:

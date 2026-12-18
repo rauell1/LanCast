@@ -39,7 +39,6 @@ The 2.0.2 to 2.0.4 releases all fixed black-screen bugs, and tests did not catch
 
 </div>
 
-- **Smoke test the packaged app in CI.** Launch the built Windows, macOS and Linux packages against `tests/fakeReceiver.ts` and check that video frames arrive. The `file://` worker failure fixed in 2.0.3 only happened in packaged builds.
 - **Android instrumented and JVM tests** for `VideoFramePacer`, `UdpMediaReceiver` NACK and FEC recovery, and audio clock drift correction.
 - **Black-screen diagnostics on the TV.** When packets arrive but no frames decode, the TV should say so on screen and offer to switch to TCP.
 - **One-click "Copy diagnostics"** in the sender, built on the existing performance log export.
