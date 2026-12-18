@@ -11,7 +11,7 @@
     "dev:electron": "concurrently -k \"vite --host 0.0.0.0\" \"tsc -p electron/tsconfig.json --watch\" \"wait-on http://127.0.0.1:5173 dist-electron/electron/main.js && electron .\"",
     "build": "vite build",
     "build:electron": "node scripts/generate-icons.mjs && tsc -p electron/tsconfig.json && vite build",
-    "lint": "oxlint src electron shared scripts tests",
+    "lint": "oxlint --deny-warnings src electron shared scripts tests",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p electron/tsconfig.json --noEmit",
     "test": "vitest run",
     "test:v3": "vitest run .node.test.ts",

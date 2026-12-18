@@ -33,10 +33,8 @@ export function LanToolsDrawer({
   const [clipDraft, setClipDraft] = useState("");
   const [copiedUrl, setCopiedUrl] = useState(false);
 
-  const phoneQr = useMemo(
-    () => (lanServer?.phoneRemoteUrl ? generateQrMatrix(lanServer.phoneRemoteUrl) : []),
-    [lanServer?.phoneRemoteUrl],
-  );
+  const phoneRemoteUrl = lanServer?.phoneRemoteUrl;
+  const phoneQr = useMemo(() => (phoneRemoteUrl ? generateQrMatrix(phoneRemoteUrl) : []), [phoneRemoteUrl]);
 
   if (!open) return null;
 

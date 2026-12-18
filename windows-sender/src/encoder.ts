@@ -20,6 +20,7 @@ import type {
   AudioEncoderLike,
   AudioEncoderConstructorLike,
 } from "./capture/webcodecsTypes";
+import { messageOf } from "./app/errors";
 
 const MAX_ENCODER_QUEUE = 3;
 const OPUS_BITRATE = 256_000; // Full-band transparent stereo quality
@@ -225,7 +226,7 @@ export async function startCapture(
   try { dimensions = calculateEncoderDimensions(sourceWidth, sourceHeight, maxHeight, settings.fps); }
   catch (error) {
     releaseCapture();
-    throw new Error(`Capture source is outside the supported video dimensions: ${(error as Error).message}`);
+    throw new Error(`Capture source is outside the supported video dimensions: ${messageOf(error)}`, { cause: error });
   }
   const { width: frameWidth, height: frameHeight } = dimensions;
   let canvas: HTMLCanvasElement | null = null;
@@ -492,7 +493,7 @@ export async function startCapture(
         encoder = createAndConfigureEncoder(activeConfig);
       } catch (error) {
         releaseCapture();
-        throw new Error(`Could not start video encoder: ${(error as Error).message}`);
+        throw new Error(`Could not start video encoder: ${messageOf(error)}`, { cause: error });
       }
     }
   } else {
@@ -500,7 +501,7 @@ export async function startCapture(
       encoder = createAndConfigureEncoder(activeConfig);
     } catch (error) {
       releaseCapture();
-      throw new Error(`Could not start video encoder: ${(error as Error).message}`);
+      throw new Error(`Could not start video encoder: ${messageOf(error)}`, { cause: error });
     }
   }
 
@@ -831,7 +832,7 @@ export async function startCapture(
   }
   catch (error) {
     await stopInternal();
-    throw new Error(`Could not configure the TV stream: ${(error as Error).message}`);
+    throw new Error(`Could not configure the TV stream: ${messageOf(error)}`, { cause: error });
   }
   if (videoTrack.readyState === "ended") {
     await stopInternal();

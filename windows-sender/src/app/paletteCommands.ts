@@ -14,7 +14,6 @@ export interface PaletteContext {
   captureReady: boolean;
   selectedSourceId: string;
   settings: StreamSettings;
-  settingsRef: { readonly current: StreamSettings };
   status: CastStatus;
   lanServer: LanWebReceiverState | null;
   telemetry: readonly TelemetryPoint[];
@@ -56,7 +55,6 @@ export function buildPaletteCommands({
   setShowDrmHelp,
   setShowLanTools,
   settings,
-  settingsRef,
   showDrmHelp,
   showLanTools,
   status,
@@ -114,21 +112,21 @@ export function buildPaletteCommands({
       label: "Apply Smooth (Default) preset",
       category: "Quality",
       keywords: "1080p 60fps adaptive balanced",
-      run: () => onSettingsChange({ ...settingsRef.current, resolution: 1080, fps: 60, bitrateMbps: 14, lowLatency: false, adaptive: true, codec: "auto", audioCodec: "opus", hdrMode: "sdr", transport: "auto" }),
+      run: () => onSettingsChange({ ...settings, resolution: 1080, fps: 60, bitrateMbps: 14, lowLatency: false, adaptive: true, codec: "auto", audioCodec: "opus", hdrMode: "sdr", transport: "auto" }),
     },
     {
       id: "preset-lowlat",
       label: "Apply Low latency gaming preset",
       category: "Quality",
       keywords: "gaming fast udp fec 60fps",
-      run: () => onSettingsChange({ ...settingsRef.current, resolution: 1080, fps: 60, bitrateMbps: 16, lowLatency: true, adaptive: true, codec: "auto", audioCodec: "opus", transport: "udp-fec" }),
+      run: () => onSettingsChange({ ...settings, resolution: 1080, fps: 60, bitrateMbps: 16, lowLatency: true, adaptive: true, codec: "auto", audioCodec: "opus", transport: "udp-fec" }),
     },
     {
       id: "preset-hdr",
       label: "Apply Cinema preset (high bitrate, Hi-Fi audio)",
       category: "Quality",
       keywords: "cinema movie film video quality",
-      run: () => onSettingsChange({ ...settingsRef.current, resolution: 1080, fps: 60, bitrateMbps: 28, lowLatency: false, adaptive: true, codec: "auto", audioCodec: "opus_510", hdrMode: "sdr", audioChannels: 2 }),
+      run: () => onSettingsChange({ ...settings, resolution: 1080, fps: 60, bitrateMbps: 28, lowLatency: false, adaptive: true, codec: "auto", audioCodec: "opus_510", hdrMode: "sdr", audioChannels: 2 }),
     },
     {
       id: "network-test",

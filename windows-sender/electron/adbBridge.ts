@@ -28,9 +28,9 @@ async function runAdb(args: string[], timeout = 15_000): Promise<string> {
     return `${result.stdout ?? ""}${result.stderr ?? ""}`.trim();
   } catch (error) {
     const err = error as NodeJS.ErrnoException & { stdout?: string; stderr?: string };
-    if (err.code === "ENOENT") throw new Error("ADB was not found. Install Android Platform Tools or set ADB_PATH.");
+    if (err.code === "ENOENT") throw new Error("ADB was not found. Install Android Platform Tools or set ADB_PATH.", { cause: error });
     const output = `${err.stderr ?? ""}${err.stdout ?? ""}`.trim();
-    throw new Error(output || err.message || "ADB command failed");
+    throw new Error(output || err.message || "ADB command failed", { cause: error });
   }
 }
 

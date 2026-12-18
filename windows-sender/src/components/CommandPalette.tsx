@@ -15,7 +15,12 @@ interface Props {
  * Keyboard-first Command Palette (Ctrl+K / Cmd+K) for instant access to all
  * LanCast actions, presets, diagnostics, and view switches.
  */
-export function CommandPalette({ open, commands, onClose }: Props) {
+export function CommandPalette({ open, ...rest }: Props) {
+  // Mounted only while open, so every opening starts with an empty query and the first item selected.
+  return open ? <PaletteDialog {...rest} /> : null;
+}
+
+function PaletteDialog({ commands, onClose }: Omit<Props, "open">) {
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -26,20 +31,9 @@ export function CommandPalette({ open, commands, onClose }: Props) {
   );
 
   useEffect(() => {
-    if (!open) {
-      setQuery("");
-      setActiveIndex(0);
-      return;
-    }
-    setActiveIndex(0);
-    window.requestAnimationFrame(() => inputRef.current?.focus());
-  }, [open]);
-
-  useEffect(() => {
-    setActiveIndex(0);
-  }, [query]);
-
-  if (!open) return null;
+    const frame = window.requestAnimationFrame(() => inputRef.current?.focus());
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
 
   const execute = (cmd: ExecutableCommand | undefined) => {
     if (!cmd || cmd.disabled) return;
@@ -63,7 +57,10 @@ export function CommandPalette({ open, commands, onClose }: Props) {
             ref={inputRef}
             className="palette-input"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setActiveIndex(0);
+            }}
             placeholder="Type a command or preset (e.g. Cinema, Scan, Pause, Web Receiver)…"
             aria-label="Filter LanCast commands"
             onKeyDown={(e) => {

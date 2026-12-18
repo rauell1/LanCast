@@ -64,12 +64,16 @@ export function DeviceScanner(props: Props) {
     props.connectedReceivers.some((rec) => rec.receiverId === device.receiverId || rec.host === device.ip);
 
   // Close inline PIN drawer automatically once paired or busy finishes successfully
-  useEffect(() => {
-    if (props.paired && pinPromptMode === "primary") {
+  // (adjusted during render when pairing completes, rather than in an effect)
+  const pairedPrimary = props.paired && pinPromptMode === "primary";
+  const [wasPairedPrimary, setWasPairedPrimary] = useState(pairedPrimary);
+  if (pairedPrimary !== wasPairedPrimary) {
+    setWasPairedPrimary(pairedPrimary);
+    if (pairedPrimary) {
       setPinPromptDeviceId(null);
       setInlineError("");
     }
-  }, [props.paired, pinPromptMode]);
+  }
 
   // Focus the inline PIN input whenever a TV requests a PIN
   useEffect(() => {

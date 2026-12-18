@@ -8,8 +8,8 @@ import { MESSAGE, type ControlAction } from "../shared/protocol";
 import type { CastStatus } from "../src/types";
 import { FakeReceiver } from "./fakeReceiver";
 
-let session: CastSession | null = null;
-let receiver: FakeReceiver | null = null;
+let openSession: CastSession | null = null;
+let openReceiver: FakeReceiver | null = null;
 let directory: string | null = null;
 
 async function waitFor(predicate: () => boolean, timeoutMs = 4_000): Promise<void> {
@@ -25,16 +25,18 @@ function setup(pin = "0427") {
   const trust = new TrustStore(path.join(directory, "trust.json"), null);
   const statuses: CastStatus[] = [];
   const controls: ControlAction[] = [];
-  receiver = new FakeReceiver({ pin });
-  session = new CastSession((status) => statuses.push(status), trust, (action) => controls.push(action), "Test sender");
+  const receiver = new FakeReceiver({ pin });
+  const session = new CastSession((status) => statuses.push(status), trust, (action) => controls.push(action), "Test sender");
+  openReceiver = receiver;
+  openSession = session;
   return { trust, statuses, controls, receiver, session };
 }
 
 afterEach(async () => {
-  await session?.disconnect();
-  session = null;
-  await receiver?.close();
-  receiver = null;
+  await openSession?.disconnect();
+  openSession = null;
+  await openReceiver?.close();
+  openReceiver = null;
   if (directory) rmSync(directory, { recursive: true, force: true });
   directory = null;
 });
