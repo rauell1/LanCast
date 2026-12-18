@@ -30,7 +30,6 @@ import {
   type HdrMode,
   type HostInfo,
   type LanWebReceiverState,
-  type MediaDropRequest,
   type NativeCaptureCapabilities,
   ReceiverDevice,
   RemoteAction,
@@ -658,15 +657,6 @@ export default function App() {
       setNotice(message);
     } catch (error) {
       setNotice(`Clipboard sync failed: ${messageOf(error)}`);
-    }
-  };
-
-  const handleDropMedia = async (request: MediaDropRequest) => {
-    try {
-      const message = (await window.lancast.cast.dropMedia?.(request)) ?? `Beamed ${request.fileName}.`;
-      setNotice(message);
-    } catch (error) {
-      setNotice(`Media drop failed: ${messageOf(error)}`);
     }
   };
 
@@ -1491,7 +1481,6 @@ export default function App() {
             onClose={() => setShowLanTools(false)}
             onToggleLanServer={(enabled) => void handleToggleLanServer(enabled)}
             onSendClipboard={handleSendClipboard}
-            onDropMedia={handleDropMedia}
             onOpenWebReceiver={() => {
               setShowLanTools(false);
               setAppMode("receiver");

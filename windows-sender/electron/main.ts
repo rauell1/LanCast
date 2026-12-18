@@ -12,7 +12,7 @@ import { LanWebReceiverServer } from "./lanWebReceiverServer";
 import { MultiCastManager } from "./multiCastManager";
 import { listAudioAppTargets, probeNativeCaptureCapabilities } from "./nativeCaptureBackend";
 import { TrustStore } from "./trustStore";
-import { checkGitHubRelease, downloadReleaseAsset } from "./updater";
+import { checkGitHubRelease, downloadReleaseAsset, isTrustedUrl } from "./updater";
 import { VirtualDisplayManager } from "./virtualDisplay";
 import { sendWakeOnLan } from "./wakeOnLan";
 import { parseSmokeTarget } from "./smokeTest";
@@ -443,7 +443,7 @@ function registerIpc(): void {
     return `Downloaded and launched ${path.basename(filePath)}.`;
   });
   ipcMain.handle("system:openExternal", async (_event, url: unknown) => {
-    if (typeof url === "string" && (url.startsWith("https://github.com/rauell1/LanCast/") || url.startsWith("https://rauell1.github.io/LanCast/"))) {
+    if (typeof url === "string" && (isTrustedUrl(url, "https://github.com", "/rauell1/LanCast/") || isTrustedUrl(url, "https://rauell1.github.io", "/LanCast/"))) {
       await shell.openExternal(url);
     }
   });

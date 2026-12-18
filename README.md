@@ -35,6 +35,7 @@ Some 2.0 release notes described these as shipped, but they are not working yet.
 - **HDR10.** Capture is 8-bit SDR, so the stream is always SDR. The TV side can already play HDR10, but the PC cannot capture HDR yet.
 - **5.1 / 7.1 surround.** Audio is always encoded as stereo. The TV side can already play surround, but the PC cannot capture or encode it yet.
 - **Native DXGI capture engine.** Capture always uses Electron desktop capture with WebCodecs encoding.
+- **Media and APK drop.** Only the file's name and size were ever sent to the TV, never the file, so the drop card has been removed for now.
 - **Clock-synchronised Multi-TV playback.** Multi-TV sends the same stream to every TV, but each TV keeps its own playback clock.
 
 ## Download

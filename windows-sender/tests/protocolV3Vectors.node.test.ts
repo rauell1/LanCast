@@ -96,7 +96,9 @@ test("LanWebReceiverServer serves Phone Remote, enforces token auth, and routes 
     assert.ok(state.port > 0);
     const base = `http://127.0.0.1:${state.port}`;
 
-    const pageRes = await fetch(`${base}/remote`);
+    // The page embeds the token, so it is only served to someone who already has it.
+    assert.equal((await fetch(`${base}/remote`)).status, 401);
+    const pageRes = await fetch(`${base}/remote?token=${encodeURIComponent(state.accessToken)}`);
     assert.equal(pageRes.status, 200);
     const html = await pageRes.text();
     assert.match(html, /LanCast Phone Remote/);

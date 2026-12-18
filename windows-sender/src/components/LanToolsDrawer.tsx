@@ -1,6 +1,6 @@
-import { useMemo, useRef, useState, type DragEvent } from "react";
+import { useMemo, useState } from "react";
 import { generateQrMatrix } from "../../shared/qrPairing";
-import type { ClipboardHistoryEntry, LanWebReceiverState, MediaDropRequest } from "../types";
+import type { ClipboardHistoryEntry, LanWebReceiverState } from "../types";
 
 interface Props {
   open: boolean;
@@ -11,23 +11,13 @@ interface Props {
   onClose: () => void;
   onToggleLanServer: (enabled: boolean) => void;
   onSendClipboard: (text: string) => Promise<void>;
-  onDropMedia: (request: MediaDropRequest) => Promise<void>;
   onOpenWebReceiver: () => void;
-}
-
-function classifyDropFile(fileName: string): MediaDropRequest["kind"] {
-  const lower = fileName.toLowerCase();
-  if (lower.endsWith(".apk")) return "apk";
-  if (/\.(mp4|mkv|webm|mov|avi)$/.test(lower)) return "video";
-  if (/\.(png|jpe?g|webp|gif|avif)$/.test(lower)) return "image";
-  return "file";
 }
 
 /**
  * Collapsible LAN Tools studio drawer uniting:
  * 1) Zero-Install LAN Web Receiver & Phone Remote QR Server (:8991)
  * 2) End-to-End Encrypted LAN Clipboard Sync (CLIPBOARD_SYNC)
- * 3) Drag-and-Drop Media / Photo / Wi-Fi APK Drop (MEDIA_DROP)
  */
 export function LanToolsDrawer({
   open,
@@ -38,14 +28,10 @@ export function LanToolsDrawer({
   onClose,
   onToggleLanServer,
   onSendClipboard,
-  onDropMedia,
   onOpenWebReceiver,
 }: Props) {
   const [clipDraft, setClipDraft] = useState("");
   const [copiedUrl, setCopiedUrl] = useState(false);
-  const [dragging, setDragging] = useState(false);
-  const [recentDrops, setRecentDrops] = useState<Array<{ fileName: string; kind: string; kb: number }>>([]);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const phoneQr = useMemo(
     () => (lanServer?.phoneRemoteUrl ? generateQrMatrix(lanServer.phoneRemoteUrl) : []),
@@ -72,27 +58,12 @@ export function LanToolsDrawer({
     setClipDraft("");
   };
 
-  const dispatchDrop = async (fileName: string, sizeBytes: number, overrideKind?: MediaDropRequest["kind"]) => {
-    const kind = overrideKind ?? classifyDropFile(fileName);
-    await onDropMedia({ fileName, kind, sizeBytes });
-    setRecentDrops((prev) => [{ fileName, kind, kb: Math.max(1, Math.round(sizeBytes / 1024)) }, ...prev.slice(0, 3)]);
-  };
-
-  const handleFileDrop = (event: DragEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    setDragging(false);
-    const file = event.dataTransfer.files?.[0];
-    if (file) {
-      void dispatchDrop(file.name, file.size);
-    }
-  };
-
   return (
-    <section className="panel lan-tools-drawer" aria-label="LAN Tools: Phone Remote, Clipboard Sync, and Media Drop">
+    <section className="panel lan-tools-drawer" aria-label="LAN Tools: Phone Remote and Clipboard Sync">
       <div className="panel-heading" style={{ marginBottom: 14 }}>
         <div>
           <span className="section-kicker">Protocol v3 · Local Network Utilities</span>
-          <h2>Phone Remote, LAN Clipboard &amp; Media Drop</h2>
+          <h2>Phone Remote &amp; LAN Clipboard</h2>
         </div>
         <button className="button button-quiet small-button" onClick={onClose}>
           Close
@@ -185,65 +156,6 @@ export function LanToolsDrawer({
           )}
         </div>
 
-        <div className="lan-tool-card">
-          <div className="subheading">
-            <strong>Media &amp; Wi-Fi APK Drop</strong>
-            <span className="muted-meta">No USB cable required</span>
-          </div>
-          <div
-            className={`media-drop-zone ${dragging ? "is-dragging" : ""}`}
-            onDragOver={(e) => {
-              e.preventDefault();
-              setDragging(true);
-            }}
-            onDragLeave={() => setDragging(false)}
-            onDrop={handleFileDrop}
-            onClick={() => fileInputRef.current?.click()}
-            role="button"
-            tabIndex={0}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") fileInputRef.current?.click();
-            }}
-          >
-            <strong>Drop video, photo, or .apk here</strong>
-            <span className="muted-meta">Click to browse or drag a file to beam over LAN</span>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".apk,.mp4,.mkv,.webm,.png,.jpg,.jpeg,.webp"
-              style={{ display: "none" }}
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) void dispatchDrop(f.name, f.size);
-                e.target.value = "";
-              }}
-            />
-          </div>
-          <div className="button-row" style={{ marginTop: 8 }}>
-            <button
-              className="button button-quiet small-button"
-              onClick={() => void dispatchDrop("LanCast-TV-v2.0.0.apk", 14_800_000, "apk")}
-            >
-              Send TV Update APK
-            </button>
-            <button
-              className="button button-quiet small-button"
-              onClick={() => void dispatchDrop("Holiday-4K-HDR.mp4", 42_500_000, "video")}
-            >
-              Beam Sample Video
-            </button>
-          </div>
-          {recentDrops.length > 0 && (
-            <div className="lan-history-list">
-              {recentDrops.map((item, idx) => (
-                <div key={`${item.fileName}-${idx}`} className="lan-history-item">
-                  <span className="muted-meta mono-num">{item.kind.toUpperCase()}</span>
-                  <span className="lan-history-text">{item.fileName} ({item.kb} KB)</span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
       </div>
     </section>
   );
