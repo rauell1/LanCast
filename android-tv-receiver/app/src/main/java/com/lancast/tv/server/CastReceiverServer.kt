@@ -487,6 +487,5 @@ class CastReceiverServer(
         private const val MAX_CLIPBOARD_PACKET = 64 * 1024
         private const val MAX_VIDEO_PACKET = 4 * 1024 * 1024
         private const val MAX_AUDIO_PACKET = 256 * 1024
-        private const val STATS_WINDOW_NS = 1_000_000_000L
     }
 }

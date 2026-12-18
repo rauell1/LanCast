@@ -15,6 +15,7 @@ All notable changes to LanCast are listed here. Versions follow [Semantic Versio
 
 ### Changed
 - **Media / APK drop is removed from LAN Tools.** It only ever sent the file's name and size, never the file. The phone remote page now says its trackpad is a preview that doesn't move the PC cursor.
+- **Linting in CI.** The sender is linted with oxlint (`npm run lint`), which replaces the old `lint` script that only ran `tsc`. typescript-eslint does not support TypeScript 7 yet. The TV app runs detekt with a baseline of the 429 findings that existed when it was added, almost all magic numbers, long lines and long functions (`app/detekt.yml` lets Compose functions use PascalCase names and long parameter lists), so only new findings fail the build. One unused constant (`STATS_WINDOW_NS`) and one unused test import were removed.
 
 ### Fixed
 - **Garbled sound with 5.1 / 7.1, the Cinema preset, or a media player window:** The PC always encodes stereo, but told the TV whatever channel count was selected, so the TV played stereo audio as if it were 5.1 or 7.1. The Cinema preset and the automatic Cinema profile (which switches on when you pick a VLC, YouTube, Netflix or similar window) selected 5.1 by default. The PC now always reports stereo, the surround selector is removed, and the Cinema preset and profile use high-bitrate Hi-Fi stereo instead.

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { decodeUdpShard, encodeUdpShard, FecReorderBuffer, packetizeFrameWithFec } from "../shared/udpFec";
-import { decodeHidEvent, encodeHidEvent } from "../shared/hidInput";
+import { decodeHidEvent } from "../shared/hidInput";
 import { buildPairingUri, buildWolMagicPacket, generateQrMatrix } from "../shared/qrPairing";
 import { matchAutoProfile } from "../shared/autoProfiles";
 import { HidInputRouter } from "../electron/hidInjector";

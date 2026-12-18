@@ -27,6 +27,9 @@ jobs:
       - name: Type check
         working-directory: windows-sender
         run: npm run typecheck
+      - name: Lint
+        working-directory: windows-sender
+        run: npm run lint
       - name: Run tests
         working-directory: windows-sender
         run: npm test

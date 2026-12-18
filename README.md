@@ -151,6 +151,7 @@ Requirements: Node.js 22.12 or newer and npm.
 cd windows-sender
 npm ci
 npm run typecheck
+npm run lint
 npm test
 npm run dev
 ```
@@ -159,8 +160,8 @@ Package on Windows with `npm run dist:win`. The portable EXE and NSIS installer 
 
 ## CI and releases
 
-- `build-android-tv.yml` runs the unit tests (including the shared protocol vectors) and builds debug APKs for every push and pull request.
-- `build-windows.yml` type checks and tests the sender and builds the Windows packages.
+- `build-android-tv.yml` runs detekt, the unit tests (including the shared protocol vectors) and builds debug APKs for every push and pull request. Detekt findings that existed when it was added are listed in `android-tv-receiver/app/detekt-baseline.xml`; new ones fail the build.
+- `build-windows.yml` type checks, lints (oxlint, see `windows-sender/.oxlintrc.json`) and tests the sender and builds the Windows packages.
 - Pushing a tag such as `v1.1.0` runs `release.yml`, which builds signed APKs and Windows packages, writes `SHA256SUMS.txt`, and publishes a GitHub Release. Tags with a suffix such as `v1.2.0-beta.1` are published as prereleases. The Android `versionCode` is derived from the tag (`major × 10000 + minor × 100 + patch`).
 
 The release workflow needs these repository secrets for Android signing, and stops if any is missing:

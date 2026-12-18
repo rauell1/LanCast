@@ -27,7 +27,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          ./gradlew --no-daemon clean :app:testDebugUnitTest :app:assembleDebug 2>&1 | tee "$RUNNER_TEMP/lancast-android-build.log"
+          ./gradlew --no-daemon clean :app:detekt :app:testDebugUnitTest :app:assembleDebug 2>&1 | tee "$RUNNER_TEMP/lancast-android-build.log"
       - name: Surface Android build diagnostics
         if: failure()
         shell: bash

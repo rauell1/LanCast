@@ -60,7 +60,7 @@ The 2.0.2 to 2.0.4 releases all fixed black-screen bugs, and tests did not catch
 ## Code health
 
 - Split `windows-sender/src/encoder.ts` and `App.tsx` into focused modules, and split `MainActivity.kt` into a ViewModel and services.
-- Add ESLint, and ktlint or detekt, to CI.
+- Work down the lint warnings (React Compiler rules in `App.tsx` and friends) and the detekt baseline, mostly magic numbers and long lines.
 - Windows code signing for every release, so SmartScreen stops warning.
 
 <div align="justify">

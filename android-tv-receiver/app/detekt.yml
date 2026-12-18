@@ -1,0 +1,9 @@
+# Overrides on top of detekt's default rules (buildUponDefaultConfig = true).
+naming:
+  FunctionNaming:
+    # Jetpack Compose functions are PascalCase by convention.
+    ignoreAnnotated: ['Composable']
+complexity:
+  LongParameterList:
+    # Composables take their state and callbacks as parameters.
+    ignoreAnnotated: ['Composable']
