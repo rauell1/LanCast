@@ -48,19 +48,18 @@ The 2.0.2 to 2.0.4 releases all fixed black-screen bugs, and tests did not catch
 
 </div>
 
-- **Android instrumented tests** on an emulator, and JVM tests for audio clock drift correction. `VideoFramePacer` and UDP FEC repair have JVM tests since #9.
-- **Android instrumented and JVM tests** for `VideoFramePacer`, `UdpMediaReceiver` NACK and FEC recovery, and audio clock drift correction.
-- **Black-screen diagnostics on the TV.** When packets arrive but no frames decode, the TV should say so on screen and offer to switch to TCP.
+- **Android instrumented tests** on an emulator, and JVM tests for audio clock drift correction. `VideoFramePacer`, `UdpMediaReceiver` NACK and FEC repair have JVM tests since #9.
+- Done in 2.0.6: the TV says on screen why it shows a black picture, and the PC shows the same advice.
 
 ## Security
 
 - Reviewed in December 2026 (see `CHANGELOG.md`): the `:8991` page no longer leaks its token, tokens are 128-bit with a lockout, and update and link URLs are checked after normalisation. `HID_INPUT` needs a fresh review before remote input is allowed to control the PC (item 1).
-- Verify update downloads against `SHA256SUMS.txt` from the same release before running them.
+- Done: update downloads are checked against `SHA256SUMS.txt` from the same release before they run. That catches a corrupted or swapped download, but not a compromised release, which would come with a matching checksum. Code signing (below) covers that case.
 
 ## Code health
 
-- Split `windows-sender/src/encoder.ts` and `App.tsx` into focused modules, and split `MainActivity.kt` into a ViewModel and services.
-- Work down the lint warnings (React Compiler rules in `App.tsx` and friends) and the detekt baseline, mostly magic numbers and long lines.
+- Splitting the large files: `App.tsx` is down from 1717 to 1099 lines and `encoder.ts` from 1119 to 938. Left: the connection and capture code in `App.tsx` and splitting `MainActivity.kt` into a ViewModel and services, which both need testing on a real TV, and the one large function in `encoder.ts`.
+- Lint: the PC app has no warnings and CI fails on new ones. The TV app's detekt baseline has 421 entries, mostly magic numbers and long lines.
 - Windows code signing for every release, so SmartScreen stops warning.
 
 <div align="justify">

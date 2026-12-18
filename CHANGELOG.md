@@ -4,6 +4,9 @@ All notable changes to LanCast are listed here. Versions follow [Semantic Versio
 
 ## [Unreleased]
 
+### Security
+- **Updates are checked against the release's checksums before they run.** The PC app downloads `SHA256SUMS.txt` from the same GitHub release first, hashes the installer while it downloads, and deletes it without running it if the hash does not match, the checksum file is missing, or it has no entry for the file (`updater.ts`). This catches a corrupted or swapped download. It does not protect against a compromised release, which would come with a matching checksum; Windows code signing is still on the roadmap for that.
+
 ### Fixed
 - **The TV went silent without saying why.** If the TV's Opus decoder or audio output failed mid-stream, video carried on with no sound and no message. The TV now shows what stopped, for example "Audio: Opus decoder stopped (...); video continues" (`AudioStreamPlayer.kt`).
 - **The TV said "Clipboard synced" even when it could not set the clipboard.** It now says when the copy failed.
