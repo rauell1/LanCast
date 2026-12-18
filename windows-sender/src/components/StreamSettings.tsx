@@ -1,12 +1,10 @@
 import { useState } from "react";
 import type {
   AppPrefs,
-  AudioChannels,
   AudioCodecName,
   AudioCodecPreference,
   CaptureFps,
   CodecPreference,
-  HdrMode,
   NativeCaptureCapabilities,
   StreamSettings,
   TransportMode,
@@ -30,7 +28,7 @@ interface Props {
 const presets: Array<{ id: string; label: string; detail: string; patch: Partial<StreamSettings> }> = [
   { id: "smooth", label: "Smooth (Default)", detail: "1080p · 60 FPS · Adaptive", patch: { resolution: 1080, fps: 60, bitrateMbps: 14, lowLatency: false, adaptive: true, codec: "auto", audioCodec: "opus", hdrMode: "sdr", transport: "auto" } },
   { id: "lowlat", label: "Low latency", detail: "1080p · 60 FPS · UDP+FEC", patch: { resolution: 1080, fps: 60, bitrateMbps: 16, lowLatency: true, adaptive: true, codec: "auto", audioCodec: "opus", transport: "udp-fec" } },
-  { id: "quality", label: "Cinema HDR10", detail: "1080p · 60 FPS · HDR10 + 5.1", patch: { resolution: 1080, fps: 60, bitrateMbps: 28, lowLatency: false, adaptive: true, codec: "auto", audioCodec: "opus", hdrMode: "hdr10", audioChannels: 6 } },
+  { id: "quality", label: "Cinema", detail: "1080p · 60 FPS · 28 Mbps", patch: { resolution: 1080, fps: 60, bitrateMbps: 28, lowLatency: false, adaptive: true, codec: "auto", audioCodec: "opus_510", hdrMode: "sdr", audioChannels: 2 } },
   { id: "text", label: "Sharp text", detail: "1080p · 30 FPS · Desktop", patch: { resolution: 1080, fps: 30, bitrateMbps: 12, lowLatency: false, adaptive: true, codec: "auto", audioCodec: "opus", hdrMode: "sdr" } },
 ];
 
@@ -53,17 +51,6 @@ const transports: Array<{ value: TransportMode; label: string }> = [
   { value: "auto", label: "Auto (UDP+FEC)" },
   { value: "udp-fec", label: "UDP + FEC" },
   { value: "tcp", label: "TCP" },
-];
-
-const hdrModes: Array<{ value: HdrMode; label: string }> = [
-  { value: "sdr", label: "SDR (8-bit)" },
-  { value: "hdr10", label: "HDR10 (10-bit)" },
-];
-
-const channelLayouts: Array<{ value: AudioChannels; label: string }> = [
-  { value: 2, label: "Stereo 2.0" },
-  { value: 6, label: "5.1 Surround" },
-  { value: 8, label: "7.1 Surround" },
 ];
 
 const baseResolutions: Array<{ value: StreamSettings["resolution"]; label: string; detail: string }> = [
@@ -109,15 +96,11 @@ export function StreamSettingsPanel({
   };
 
   const activeTransport = settings.transport ?? "auto";
-  const activeHdr = settings.hdrMode ?? "sdr";
-  const activeChannels = settings.audioChannels ?? 2;
 
   const summaryBits = [
     settings.resolution === 2160 ? "4K" : `${settings.resolution}p`,
     `${settings.fps} FPS`,
     activeTransport === "tcp" ? "TCP" : "UDP+FEC",
-    activeHdr === "hdr10" ? "HDR10" : null,
-    activeChannels > 2 ? (activeChannels === 8 ? "7.1" : "5.1") : null,
   ].filter(Boolean).join(" · ");
 
   return (
@@ -162,7 +145,7 @@ export function StreamSettingsPanel({
           <span>
             {activeAutoProfile
               ? `Active match: ${activeAutoProfile}`
-              : "Switch Gaming 120Hz, Cinema HDR10, or Office automatically"}
+              : "Switch Gaming 120Hz, Cinema, or Office automatically"}
           </span>
         </div>
         <span className="switch">
@@ -191,7 +174,7 @@ export function StreamSettingsPanel({
         onClick={() => setShowAdvanced((open) => !open)}
         aria-expanded={showAdvanced}
       >
-        <span>Customize transport, HDR10, surround &amp; codecs</span>
+        <span>Customize transport, resolution &amp; codecs</span>
         <span className="muted-meta mono-num">{summaryBits} {showAdvanced ? "▴" : "▾"}</span>
       </button>
 
@@ -216,17 +199,6 @@ export function StreamSettingsPanel({
                 <div className="segmented-control" role="group" aria-label="Media transport">
                   {transports.map((item) => (
                     <button key={item.value} className={activeTransport === item.value ? "active" : ""} onClick={() => set({ transport: item.value })}>
-                      {item.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="setting-block">
-                <div className="subheading"><span>Color &amp; HDR</span><span className="muted-meta">BT.2020 + ST.2084 PQ</span></div>
-                <div className="segmented-control" role="group" aria-label="Color and HDR mode">
-                  {hdrModes.map((item) => (
-                    <button key={item.value} className={activeHdr === item.value ? "active" : ""} onClick={() => set({ hdrMode: item.value })}>
                       {item.label}
                     </button>
                   ))}
@@ -280,17 +252,6 @@ export function StreamSettingsPanel({
 
           {advancedTab === "audio" && (
             <div className="advanced-pane">
-              <div className="setting-block">
-                <div className="subheading"><span>Surround sound</span><span className="muted-meta">Opus multichannel / PCM</span></div>
-                <div className="segmented-control" role="group" aria-label="Audio channel layout">
-                  {channelLayouts.map((item) => (
-                    <button key={item.value} className={activeChannels === item.value ? "active" : ""} onClick={() => set({ audioChannels: item.value })}>
-                      {item.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
               <div className="setting-block">
                 <div className="subheading">
                   <span>Audio codec</span>

@@ -146,7 +146,12 @@ export interface ReceiverStats {
   droppedFrames: number;
   decodedFrames?: number;
   udpFrames?: number;
+  /** The TV's own verdict on its picture (LanCast TV 2.0.6 and newer). */
+  videoHealth?: TvVideoHealth;
 }
+
+export const TV_VIDEO_HEALTH = ["OK", "WAITING_FOR_FIRST_FRAME", "NO_VIDEO_ARRIVING", "NOT_DECODING"] as const;
+export type TvVideoHealth = (typeof TV_VIDEO_HEALTH)[number];
 
 export interface CastStatus {
   connected: boolean;

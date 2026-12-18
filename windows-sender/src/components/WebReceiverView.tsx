@@ -240,7 +240,7 @@ export function WebReceiverView({ onQuickPairUri, onEmitHid, lanServerUrl }: Pro
               </div>
 
               <div className="receiver-cap-line">
-                UDP + XOR-FEC · AES-256-GCM · HDR10 10-bit · 5.1 / 7.1 Audio
+                UDP + XOR-FEC · AES-256-GCM · Hi-Fi Audio
               </div>
 
               <div className="receiver-action-row">

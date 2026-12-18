@@ -123,8 +123,9 @@ function loadSavedSettings(): StreamSettings {
         ? parsed.audioCodec
         : "auto";
     const transport: TransportMode = parsed.transport === "udp-fec" || parsed.transport === "tcp" || parsed.transport === "auto" ? parsed.transport : "auto";
-    const hdrMode: HdrMode = parsed.hdrMode === "hdr10" ? "hdr10" : "sdr";
-    const audioChannels: AudioChannels = parsed.audioChannels === 8 ? 8 : parsed.audioChannels === 6 ? 6 : 2;
+    // HDR10 and surround are not built yet (8-bit SDR capture, stereo encoding), so saved choices load as SDR stereo.
+    const hdrMode: HdrMode = "sdr";
+    const audioChannels: AudioChannels = 2;
     const systemAudio = typeof parsed.systemAudio === "boolean" ? parsed.systemAudio : initialSettings.systemAudio;
     // Per-app audio and a native DXGI capture engine are not implemented yet, so older saved
     // "app-only" and "dxgi-native" choices fall back to what LanCast really does.
@@ -886,6 +887,20 @@ export default function App() {
     if (smokeModeRef.current && notice) console.log(`[notice] ${notice}`);
   }, [notice]);
 
+  // Relay the TV's own black-screen diagnosis so the person at the PC sees it too.
+  const tvVideoHealth = status.tvStats?.videoHealth;
+  const lastTvVideoHealthRef = useRef(tvVideoHealth);
+  useEffect(() => {
+    if (tvVideoHealth === lastTvVideoHealthRef.current) return;
+    lastTvVideoHealthRef.current = tvVideoHealth;
+    if (!casting) return;
+    if (tvVideoHealth === "NO_VIDEO_ARRIVING") {
+      setNotice("The TV is connected but says no video is reaching it. Try TCP under Media transport, or reconnect.");
+    } else if (tvVideoHealth === "NOT_DECODING") {
+      setNotice("The TV is receiving video but can't decode it. Try H.264 as the video codec, or a lower resolution or bitrate.");
+    }
+  }, [tvVideoHealth, casting]);
+
   // Packaged-app smoke test: pair with the local fake TV and cast the test pattern (see electron/smokeTest.ts).
   useEffect(() => {
     let active = true;
@@ -1155,10 +1170,10 @@ export default function App() {
       },
       {
         id: "preset-hdr",
-        label: "Apply Cinema HDR10 + 5.1 Surround preset",
+        label: "Apply Cinema preset (high bitrate, Hi-Fi audio)",
         category: "Quality",
-        keywords: "cinema hdr 10-bit 5.1 surround movie",
-        run: () => onSettingsChange({ ...settingsRef.current, resolution: 1080, fps: 60, bitrateMbps: 28, lowLatency: false, adaptive: true, codec: "auto", audioCodec: "opus", hdrMode: "hdr10", audioChannels: 6 }),
+        keywords: "cinema movie film video quality",
+        run: () => onSettingsChange({ ...settingsRef.current, resolution: 1080, fps: 60, bitrateMbps: 28, lowLatency: false, adaptive: true, codec: "auto", audioCodec: "opus_510", hdrMode: "sdr", audioChannels: 2 }),
       },
       {
         id: "network-test",
@@ -1446,7 +1461,7 @@ export default function App() {
             <div className="workspace-title-group">
               <h1>Cast directly on your local network</h1>
               <span className="workspace-subtitle">
-                Encrypted UDP + XOR-FEC · HDR10 · Surround Audio ·{" "}
+                Encrypted UDP + XOR-FEC · Hi-Fi Audio ·{" "}
                 <button className="inline-cmd-trigger" onClick={() => setShowPalette(true)}>
                   Quick Actions (Ctrl+K)
                 </button>
