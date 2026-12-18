@@ -2,14 +2,17 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { matchAutoProfile } from "../shared/autoProfiles";
 import { describeHidEvent, type HidInputEvent } from "../shared/hidInput";
 import { parsePairingUri } from "../shared/qrPairing";
-import { formatElapsedDuration } from "./commandPaletteUtils";
 import { CommandPalette } from "./components/CommandPalette";
 import { DeviceScanner, type LastTarget } from "./components/DeviceScanner";
 import { DrmTroubleshooter } from "./components/DrmTroubleshooter";
 import { LanToolsDrawer } from "./components/LanToolsDrawer";
 import { SourcePicker } from "./components/SourcePicker";
 import { StreamSettingsPanel } from "./components/StreamSettings";
-import { TelemetryChart, type TelemetryPoint } from "./components/TelemetryChart";
+import { LiveStatusPanel, type NetworkAdvice } from "./components/LiveStatusPanel";
+import type { TelemetryPoint } from "./components/TelemetryChart";
+import { TopBar } from "./components/TopBar";
+import { UpdateBanner } from "./components/UpdateBanner";
+import { WorkspaceHeader } from "./components/WorkspaceHeader";
 import { buildDiagnostics } from "./diagnostics";
 import { buildPaletteCommands } from "./app/paletteCommands";
 import {
@@ -46,6 +49,7 @@ import {
 } from "./types";
 
 const REMOTE_BITRATE_STEP_MBPS = 2;
+const TROUBLESHOOTING_URL = "https://rauell1.github.io/LanCast/troubleshooting.html";
 
 export default function App() {
   const [appMode, setAppMode] = useState<"sender" | "receiver">(loadInitialMode);
@@ -83,7 +87,7 @@ export default function App() {
   const [onBattery, setOnBattery] = useState(false);
   const [appPrefs, setAppPrefs] = useState<AppPrefs>({ launchOnStartup: false, minimizeToTray: false });
   const [testingNetwork, setTestingNetwork] = useState(false);
-  const [networkAdvice, setNetworkAdvice] = useState<{ label: string; summary: string; patch: Partial<StreamSettings> } | null>(null);
+  const [networkAdvice, setNetworkAdvice] = useState<NetworkAdvice | null>(null);
   const [showDrmHelp, setShowDrmHelp] = useState(false);
   const [showLanTools, setShowLanTools] = useState(false);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
@@ -94,7 +98,6 @@ export default function App() {
   const [clipboardHistory, setClipboardHistory] = useState<ClipboardHistoryEntry[]>([]);
   const [activeAutoProfile, setActiveAutoProfile] = useState<string | null>(null);
 
-  const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const captureRef = useRef<CaptureSession | null>(null);
   const usbSerialRef = useRef<string | null>(null);
   const statusRef = useRef<CastStatus>(initialStatus);
@@ -976,6 +979,21 @@ export default function App() {
     return () => window.removeEventListener("keydown", onGlobalKey);
   }, [togglePause, toggleCastMute, requestKeyframe]);
 
+  // Sample gamepad packet for the remote input preview: shows the feed works without a TV.
+  const sendTestHidEvent = () => {
+    void window.lancast.cast.simulateHidInput?.({
+      kind: "gamepad",
+      padIndex: 0,
+      buttonsMask: 1,
+      lx: 0.75,
+      ly: -0.25,
+      rx: 0,
+      ry: 0,
+      lt: 0,
+      rt: 0.85,
+    });
+  };
+
   // Built on every render: memoising it on a partial dependency list left the actions holding
   // stale state (Copy diagnostics reported old telemetry once the 120-point buffer was full).
   const paletteCommands = buildPaletteCommands({
@@ -1008,180 +1026,54 @@ export default function App() {
     togglePause,
   });
 
-  useEffect(() => {
-    if (!showMoreMenu) return;
-    const onPointerDown = (event: MouseEvent) => {
-      if (moreMenuRef.current && !moreMenuRef.current.contains(event.target as Node)) {
-        setShowMoreMenu(false);
-      }
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setShowMoreMenu(false);
-    };
-    window.addEventListener("mousedown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("mousedown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [showMoreMenu]);
-
   return (
     <main className="app-shell">
-      <header className="topbar">
-        <div className="brand-lockup">
-          <div className="brand-mark">
-            <svg viewBox="0 0 36 36" aria-hidden="true">
-              <rect x="2" y="2" width="32" height="32" rx="10" />
-              <path d="M15 10v16l12-8z" />
-            </svg>
-          </div>
-          <span className="brand-name">LanCast</span>
-        </div>
+      <TopBar
+        appMode={appMode}
+        showLanTools={showLanTools}
+        showDrmHelp={showDrmHelp}
+        status={status}
+        pairedDeviceName={pairedDeviceName}
+        moreMenuOpen={showMoreMenu}
+        checkingUpdate={checkingUpdate}
+        onShowSender={() => {
+          setAppMode("sender");
+          setShowDrmHelp(false);
+          setShowLanTools(false);
+        }}
+        onShowReceiver={() => {
+          setAppMode("receiver");
+          setShowDrmHelp(false);
+          setShowLanTools(false);
+        }}
+        onToggleLanTools={() => {
+          if (appMode !== "sender") setAppMode("sender");
+          setShowDrmHelp(false);
+          setShowLanTools((open) => !open);
+        }}
+        onToggleDrmHelp={() => {
+          if (appMode !== "sender") setAppMode("sender");
+          setShowLanTools(false);
+          setShowDrmHelp((open) => !open);
+        }}
+        onDisconnect={() => void stopCasting()}
+        onMoreMenuOpenChange={setShowMoreMenu}
+        onOpenPalette={() => setShowPalette(true)}
+        onCheckUpdates={() => void checkUpdates()}
+        onOpenDisplaySettings={() => void window.lancast.system.openDisplaySettings()}
+        onOpenTroubleshooting={() => void window.lancast.system.openExternal(TROUBLESHOOTING_URL)}
+      />
 
-        <nav className="nav-links" aria-label="Primary navigation">
-          <button
-            className={`nav-link ${appMode === "sender" && !showDrmHelp && !showLanTools ? "active" : ""}`}
-            aria-current={appMode === "sender" && !showDrmHelp && !showLanTools ? "page" : undefined}
-            onClick={() => {
-              setAppMode("sender");
-              setShowDrmHelp(false);
-              setShowLanTools(false);
-            }}
-          >
-            Sender
-          </button>
-          <button
-            className={`nav-link ${appMode === "receiver" ? "active" : ""}`}
-            aria-current={appMode === "receiver" ? "page" : undefined}
-            onClick={() => {
-              setAppMode("receiver");
-              setShowDrmHelp(false);
-              setShowLanTools(false);
-            }}
-          >
-            Web Receiver
-          </button>
-          <button
-            className={`nav-link ${showLanTools ? "active" : ""}`}
-            aria-expanded={showLanTools}
-            onClick={() => {
-              if (appMode !== "sender") setAppMode("sender");
-              setShowDrmHelp(false);
-              setShowLanTools((open) => !open);
-            }}
-          >
-            LAN Tools
-          </button>
-          <button
-            className={`nav-link ${showDrmHelp ? "active" : ""}`}
-            aria-expanded={showDrmHelp}
-            onClick={() => {
-              if (appMode !== "sender") setAppMode("sender");
-              setShowLanTools(false);
-              setShowDrmHelp((open) => !open);
-            }}
-          >
-            Help &amp; DRM
-          </button>
-        </nav>
-
-        <div className="topbar-right">
-          <span
-            className={`topbar-status ${status.paired ? "is-connected" : status.connected || status.reconnecting ? "is-waiting" : ""}`}
-          >
-            <span className="status-dot" aria-hidden="true" />
-            <span className="topbar-status-text">
-              {status.paired
-                ? `Connected${pairedDeviceName ? ` · ${pairedDeviceName}` : ""}`
-                : status.reconnecting
-                  ? "Reconnecting"
-                  : status.connected
-                    ? "Pairing"
-                    : "Not connected"}
-            </span>
-          </span>
-          {(status.connected || status.reconnecting) && (
-            <button className="button button-quiet small-button" onClick={() => void stopCasting()}>
-              Disconnect
-            </button>
-          )}
-          <div className="more-menu-wrap" ref={moreMenuRef}>
-            <button
-              className="button button-quiet small-button"
-              onClick={() => setShowMoreMenu((open) => !open)}
-              aria-expanded={showMoreMenu}
-              aria-haspopup="menu"
-            >
-              More ▾
-            </button>
-            {showMoreMenu && (
-              <div className="menu-popover" role="menu" aria-label="Utilities">
-                <button
-                  role="menuitem"
-                  onClick={() => {
-                    setShowMoreMenu(false);
-                    setShowPalette(true);
-                  }}
-                >
-                  <span>Command palette</span>
-                  <kbd className="kbd-hint mono-num">Ctrl+K</kbd>
-                </button>
-                <button
-                  role="menuitem"
-                  disabled={checkingUpdate}
-                  onClick={() => {
-                    setShowMoreMenu(false);
-                    void checkUpdates();
-                  }}
-                >
-                  <span>{checkingUpdate ? "Checking for updates…" : "Check for updates"}</span>
-                </button>
-                <button
-                  role="menuitem"
-                  onClick={() => {
-                    setShowMoreMenu(false);
-                    void window.lancast.system.openDisplaySettings();
-                  }}
-                >
-                  <span>HDMI &amp; display settings</span>
-                </button>
-                <button
-                  role="menuitem"
-                  onClick={() => {
-                    setShowMoreMenu(false);
-                    void window.lancast.system.openExternal("https://rauell1.github.io/LanCast/troubleshooting.html");
-                  }}
-                >
-                  <span>Troubleshooting guide</span>
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      </header>
-
-      {updateResult?.updateAvailable && (
-        <div className="update-banner" role="status">
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div><strong>Update available:</strong> {updateProgress ? updateProgress.status : updateResult.message}</div>
-            {!updateProgress && updateResult.releaseNotes && (
-              <div className="muted" style={{ marginTop: 4 }}>{updateResult.releaseNotes}</div>
-            )}
-            {updateProgress && (
-              <div className="audio-meter" style={{ marginTop: 6, height: 6 }}>
-                <div className="audio-meter-fill" style={{ width: `${updateProgress.percent ?? 100}%` }} />
-              </div>
-            )}
-          </div>
-          <div className="update-banner-actions">
-            <button className="button button-primary small-button" onClick={() => void installUpdate()} disabled={installingUpdate || !updateResult.downloadUrl}>
-              {installingUpdate ? (updateProgress?.percent !== null && updateProgress?.percent !== undefined ? `${updateProgress.percent}%` : "Downloading…") : "Download & Install"}
-            </button>
-            <button className="text-button" aria-label="Dismiss update notice" onClick={() => { setUpdateResult(null); setUpdateProgress(null); }} disabled={installingUpdate}>Dismiss</button>
-          </div>
-        </div>
-      )}
+      <UpdateBanner
+        result={updateResult}
+        progress={updateProgress}
+        installing={installingUpdate}
+        onInstall={() => void installUpdate()}
+        onDismiss={() => {
+          setUpdateResult(null);
+          setUpdateProgress(null);
+        }}
+      />
 
       {appMode === "receiver" ? (
         <WebReceiverView
@@ -1195,30 +1087,14 @@ export default function App() {
         />
       ) : (
         <>
-          <section className="workspace-header">
-            <div className="workspace-title-group">
-              <h1>Cast directly on your local network</h1>
-              <span className="workspace-subtitle">
-                Encrypted UDP + XOR-FEC · Hi-Fi Audio ·{" "}
-                <button className="inline-cmd-trigger" onClick={() => setShowPalette(true)}>
-                  Quick Actions (Ctrl+K)
-                </button>
-              </span>
-            </div>
-            <div className="workspace-steps" aria-label="Casting workflow">
-              <span className={`step-item ${status.paired ? "is-done" : "is-active"}`}>
-                1. {status.paired ? pairedDeviceName ?? "TV Connected" : "Connect TV"}
-              </span>
-              <span className="step-sep" aria-hidden="true">·</span>
-              <span className={`step-item ${casting ? "is-done" : status.paired ? "is-active" : ""}`}>
-                2. {selectedSourceId ? "Source Ready" : "Pick Source"}
-              </span>
-              <span className="step-sep" aria-hidden="true">·</span>
-              <span className={`step-item ${casting ? "is-active" : ""}`}>
-                3. {casting ? (paused ? "Paused" : "Casting Live") : "Start Casting"}
-              </span>
-            </div>
-          </section>
+          <WorkspaceHeader
+            paired={status.paired}
+            pairedDeviceName={pairedDeviceName}
+            sourceSelected={Boolean(selectedSourceId)}
+            casting={casting}
+            paused={paused}
+            onOpenPalette={() => setShowPalette(true)}
+          />
 
           <LanToolsDrawer
             open={showLanTools}
@@ -1322,123 +1198,35 @@ export default function App() {
                 nativeCapabilities={nativeCapabilities}
                 activeAutoProfile={activeAutoProfile}
               />
-              <div className="live-status panel">
-                <div className="live-status-head">
-                  <span className="live-label">
-                    <span className={casting ? "live-pulse" : "live-idle"} />
-                    {casting ? (paused ? "PAUSED" : "LIVE STREAM") : "SESSION STATUS"}
-                  </span>
-                  <span className="muted-meta mono-num">
-                    {casting ? formatElapsedDuration(elapsedSeconds) : "PROTOCOL V3"}
-                  </span>
-                </div>
-                <div className="status-message">{status.message}</div>
-                <div className="stat-row">
-                  <span>Estimated one-way (RTT / 2)</span>
-                  <strong className="mono-num">{status.latencyMs === null ? "n/a" : `${status.latencyMs.toFixed(1)} ms`}</strong>
-                </div>
-                <div className="stat-row">
-                  <span>Transport</span>
-                  <strong className="mono-num">
-                    {status.paired
-                      ? status.activeTransport === "tcp"
-                        ? "TCP (Encrypted)"
-                        : `UDP + XOR-FEC${status.fecRecovered ? ` · ${status.fecRecovered} recovered` : ""}`
-                      : settings.transport === "tcp"
-                        ? "TCP"
-                        : "UDP + XOR-FEC (Auto)"}
-                  </strong>
-                </div>
-                {casting && <div className="stat-row"><span>Video codec</span><strong>{activeCodec ?? "n/a"}</strong></div>}
-                {casting && <div className="stat-row"><span>Audio</span><strong>{activeAudioCodec ?? "n/a"} · {settings.audioRouting === "app-only" ? "App only" : settings.audioRouting === "off" ? "Muted" : "System"}</strong></div>}
-                {casting && <div className="stat-row"><span>Capture</span><strong>{activePipeline ?? "n/a"}</strong></div>}
-                {casting && (
-                  <div className="stat-row">
-                    <span>{settings.adaptive ? "Live bitrate (adaptive)" : "Live bitrate"}</span>
-                    <strong className="mono-num">{liveBitrate === null ? "n/a" : `${liveBitrate.toFixed(1)} Mbps`}</strong>
-                  </div>
-                )}
-                {status.paired && (
-                  <div className="stat-row">
-                    <span>Link</span>
-                    <strong>{status.trusted ? "Encrypted · trusted TV" : "Encrypted"}</strong>
-                  </div>
-                )}
-                {settings.allowRemoteInput && (
-                  <div className="hid-monitor" aria-label="Remote input preview">
-                    <div className="subheading" style={{ marginBottom: 4 }}>
-                      <span>Remote input preview (not applied to this PC)</span>
-                      <button
-                        className="text-button"
-                        onClick={() =>
-                          void window.lancast.cast.simulateHidInput?.({
-                            kind: "gamepad",
-                            padIndex: 0,
-                            buttonsMask: 1,
-                            lx: 0.75,
-                            ly: -0.25,
-                            rx: 0,
-                            ry: 0,
-                            lt: 0,
-                            rt: 0.85,
-                          })
-                        }
-                      >
-                        Test event
-                      </button>
-                    </div>
-                    <div className="hid-feed-list">
-                      {hidEvents.length === 0 ? (
-                        <span className="muted">Waiting for gamepad, keyboard, or mouse packets from TV…</span>
-                      ) : (
-                        hidEvents.map((entry, idx) => <div key={`${idx}-${entry}`}>{entry}</div>)
-                      )}
-                    </div>
-                  </div>
-                )}
-                {status.paired && (
-                  <div className="button-row" style={{ marginTop: 10 }}>
-                    <button className="button button-quiet small-button" onClick={() => void runNetworkTest()} disabled={testingNetwork}>
-                      {testingNetwork ? "Testing network…" : "Test my network"}
-                    </button>
-                  </div>
-                )}
-                {networkAdvice && (
-                  <div className="warning-inline" style={{ marginTop: 8, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                    <span>{networkAdvice.summary}</span>
-                    <button
-                      className="button button-primary small-button"
-                      onClick={() => {
-                        onSettingsChange({ ...settingsRef.current, ...networkAdvice.patch });
-                        setNetworkAdvice(null);
-                        setNotice("Recommended network preset applied.");
-                      }}
-                    >
-                      {networkAdvice.label}
-                    </button>
-                  </div>
-                )}
-                {casting && (
-                  <TelemetryChart
-                    points={telemetry.slice(-30)}
-                    backPressure={status.backPressure}
-                    onExportLog={exportPerfLog}
-                    onCopyDiagnostics={() => void copyDiagnostics()}
-                    onResetStats={() => {
-                      setTelemetry([]);
-                      setNotice("Telemetry history cleared.");
-                    }}
-                  />
-                )}
-                {casting && (
-                  <div className="button-row" style={{ marginTop: 10 }}>
-                    <button className="button button-secondary" onClick={togglePause}>{paused ? "Resume (Ctrl+Shift+P)" : "Pause (Ctrl+Shift+P)"}</button>
-                  </div>
-                )}
-                {paused && <div className="warning-inline">Stream is paused. Resume here, press Ctrl+Shift+P, or press play on the TV remote.</div>}
-                {status.reconnecting && <div className="warning-inline">The connection dropped. LanCast keeps capturing and will resume as soon as the TV is back.</div>}
-                {status.backPressure && <div className="warning-inline">Network is congested; some frames are being dropped to limit delay.</div>}
-              </div>
+              <LiveStatusPanel
+                status={status}
+                settings={settings}
+                casting={casting}
+                paused={paused}
+                elapsedSeconds={elapsedSeconds}
+                activeCodec={activeCodec}
+                activeAudioCodec={activeAudioCodec}
+                activePipeline={activePipeline}
+                liveBitrate={liveBitrate}
+                hidEvents={hidEvents}
+                telemetry={telemetry}
+                testingNetwork={testingNetwork}
+                networkAdvice={networkAdvice}
+                onTestHidEvent={sendTestHidEvent}
+                onRunNetworkTest={() => void runNetworkTest()}
+                onApplyNetworkAdvice={(advice) => {
+                  onSettingsChange({ ...settingsRef.current, ...advice.patch });
+                  setNetworkAdvice(null);
+                  setNotice("Recommended network preset applied.");
+                }}
+                onExportLog={exportPerfLog}
+                onCopyDiagnostics={() => void copyDiagnostics()}
+                onResetStats={() => {
+                  setTelemetry([]);
+                  setNotice("Telemetry history cleared.");
+                }}
+                onTogglePause={togglePause}
+              />
             </div>
           </div>
         </>
