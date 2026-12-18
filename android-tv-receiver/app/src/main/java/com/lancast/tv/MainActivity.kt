@@ -116,7 +116,9 @@ class MainActivity : ComponentActivity() {
         val initialName = PreferencesTrustedSenderStore.receiverName(this)
         val codecs = HardwareVideoDecoder.supportedCodecs()
         val audioCodecs = AudioStreamPlayer.supportedAudioCodecs()
-        audioPlayer = AudioStreamPlayer()
+        audioPlayer = AudioStreamPlayer(
+            onError = { message -> runOnUiThread { uiState = uiState.copy(status = "Audio: $message") } }
+        )
         videoDecoder = HardwareVideoDecoder(
             onError = { message -> runOnUiThread { uiState = uiState.copy(status = "Video decoder: $message") } },
             onNeedKeyFrame = { if (::receiver.isInitialized) receiver.sendControl("keyframe") },
@@ -259,11 +261,18 @@ class MainActivity : ComponentActivity() {
             },
             onClipboardSync = { text ->
                 runOnUiThread {
-                    try {
-                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        cm?.setPrimaryClip(ClipData.newPlainText("LanCast Clipboard", text))
-                    } catch (_: Exception) { }
-                    uiState = uiState.copy(status = "Clipboard synced (${text.length} chars)")
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    val synced = try {
+                        cm?.setPrimaryClip(ClipData.newPlainText("LanCast Clipboard", text)) != null
+                    } catch (_: SecurityException) {
+                        false
+                    }
+                    val status = if (synced) {
+                        "Clipboard synced (${text.length} chars)"
+                    } else {
+                        "Could not copy the PC's clipboard text on this TV"
+                    }
+                    uiState = uiState.copy(status = status)
                 }
             },
             onMediaDrop = { fileName, kind, sizeBytes ->

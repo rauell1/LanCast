@@ -6,6 +6,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import java.io.File
@@ -70,11 +71,27 @@ class SecurityVectorsTest {
         opener.open(header, sealed)
         try { opener.open(header, sealed); fail("replay accepted") } catch (_: SecurityException) { }
         val tampered = header.copyOf().also { it[6] = 1 }
-        try { PacketCipher(key, prefix).open(tampered, sealed); fail("tampered header accepted") } catch (_: SecurityException) { }
+        try {
+            PacketCipher(key, prefix).open(tampered, sealed)
+            fail("tampered header accepted")
+        } catch (e: SecurityException) {
+            assertTrue("keeps the cipher failure as its cause", e.cause is javax.crypto.BadPaddingException)
+        }
     }
 
     @Test fun invalidSharesAreRejected() {
         val party = Spake2.Party(Spake2.Role.RECEIVER, Spake2.AuthMode.PIN, "0427".toByteArray())
         try { party.finish(ByteArray(65), "sender-0001", "receiver-0001"); fail("zero share accepted") } catch (_: SecurityException) { }
+    }
+
+    @Test fun malformedSharesAreSecurityErrors() {
+        try { Spake2.decodePoint(ByteArray(0)); fail("empty share accepted") } catch (_: SecurityException) { }
+        val badPrefix = ByteArray(65).also { it[0] = 0x07 }
+        try {
+            Spake2.decodePoint(badPrefix)
+            fail("bad encoding accepted")
+        } catch (e: SecurityException) {
+            assertTrue("keeps the decoding failure as its cause", e.cause is IllegalArgumentException)
+        }
     }
 }

@@ -23,7 +23,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - Exposes [masterClockOffsetNs] (combining AudioTrack hardware timestamp + manual sync offset)
  *   so HardwareVideoDecoder's VideoFramePacer aligns video smoothly to audio.
  */
-class AudioStreamPlayer {
+/** [onError] is told when playback stops on its own, so the TV can say why the sound went away. */
+class AudioStreamPlayer(private val onError: (String) -> Unit = {}) {
     private data class AudioChunk(val bytes: ByteArray, val timestampUs: Long)
     private val queue = ArrayBlockingQueue<AudioChunk>(64)
     private val running = AtomicBoolean(false)
@@ -201,6 +202,11 @@ class AudioStreamPlayer {
         }
     }
 
+    /** Only reports a stop that happened on its own, not one asked for by stop(). */
+    private fun reportStopped(what: String, error: Exception) {
+        if (running.get()) onError("$what (${error.message ?: error.javaClass.simpleName}); video continues")
+    }
+
     private fun pcmPlaybackLoop(audioTrack: AudioTrack) {
         val ts = AudioTimestamp()
         val bytesPerFrame = if (activeCodec == CODEC_PCM24) BYTES_PER_SAMPLE_FRAME_24 else BYTES_PER_SAMPLE_FRAME
@@ -216,7 +222,8 @@ class AudioStreamPlayer {
                 if (++packets % 25 == 0) updateHardwareTimestamp(audioTrack, ts)
             } catch (_: InterruptedException) {
                 if (!running.get()) break
-            } catch (_: IllegalStateException) {
+            } catch (e: IllegalStateException) {
+                reportStopped("audio output stopped", e)
                 break
             }
         }
@@ -275,8 +282,9 @@ class AudioStreamPlayer {
             }
         } catch (_: InterruptedException) {
             // Normal shutdown
-        } catch (_: Exception) {
-            // Decoder failed; stop silently so video continues
+        } catch (e: Exception) {
+            // Decoder failed: video continues, but say why the sound stopped.
+            reportStopped("Opus decoder stopped", e)
         } finally {
             try { decoder?.stop() } catch (_: Exception) { }
             try { decoder?.release() } catch (_: Exception) { }
