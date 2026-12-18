@@ -8,6 +8,10 @@ All notable changes to LanCast are listed here. Versions follow [Semantic Versio
 - **The TV explains a black screen.** When a stream is set up but no picture appears, LanCast TV now says why, on screen, even with the stats bar hidden: either **no video is arriving from the PC** (with a hint to update the PC app or switch to TCP) or **video is arriving but this TV can't decode it** (with a hint to choose H.264 or a lower resolution). A still desktop that sends few frames is not treated as a problem, and neither is a pause (`VideoStallDetector.kt`, unit tested).
 - **The PC shows the TV's diagnosis too.** The TV includes its verdict in its STATS messages, and the PC app shows the same advice as a notice while casting.
 
+### Fixed
+- **Garbled sound with 5.1 / 7.1, the Cinema preset, or a media player window:** The PC always encodes stereo, but told the TV whatever channel count was selected, so the TV played stereo audio as if it were 5.1 or 7.1. The Cinema preset and the automatic Cinema profile (which switches on when you pick a VLC, YouTube, Netflix or similar window) selected 5.1 by default. The PC now always reports stereo, the surround selector is removed, and the Cinema preset and profile use high-bitrate Hi-Fi stereo instead.
+- **HDR10 mode could show wrong colours:** Capture is 8-bit SDR, but HDR10 mode told the TV to decode the stream as BT.2020 / PQ. The PC now always sends and reports SDR, and the HDR selector is removed. Saved HDR10 and surround settings load as SDR stereo.
+
 ## [2.0.5] 2026-12-18
 
 ### Fixed
