@@ -2,7 +2,7 @@
 
 All notable changes to LanCast are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [2.0.6] 2026-12-18
 
 ### Security
 - **The LAN web page on port 8991 gave away its own access token.** `/` and `/remote` were served to anyone on the network without a token, but the page contains the token, so any device on the same Wi-Fi could read it and then write to the PC's clipboard, pause or mute the cast, and send input events. The page now needs the token too (from the link or QR code in the PC app), tokens are 128-bit random values instead of 6-digit `Math.random()` numbers, comparisons are constant-time, an address is locked out for a minute after 10 wrong tokens, and the page sends `no-referrer`, `nosniff` and `DENY` framing headers (`lanWebReceiverServer.ts`).
