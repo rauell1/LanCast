@@ -4,6 +4,11 @@ All notable changes to LanCast are listed here. Versions follow [Semantic Versio
 
 ## [Unreleased]
 
+### Fixed
+- **The TV went silent without saying why.** If the TV's Opus decoder or audio output failed mid-stream, video carried on with no sound and no message. The TV now shows what stopped, for example "Audio: Opus decoder stopped (...); video continues" (`AudioStreamPlayer.kt`).
+- **The TV said "Clipboard synced" even when it could not set the clipboard.** It now says when the copy failed.
+- **TV security errors keep their cause.** A packet that fails authentication or a malformed pairing share now carries the original cipher or decoding error, which helps when reading crash and debug logs. The TV app's lint baseline drops from 429 to 421 entries.
+
 ### Changed
 - **The sender has no lint warnings, and CI now fails on new ones** (`oxlint --deny-warnings`). Errors that wrap another error keep it as `cause`, so logs show the original failure. The launch auto-connect always uses the current PIN and settings (`useEffectEvent`). Settings refs are updated after each render commits instead of during render. The command palette mounts fresh each time it opens instead of resetting itself in effects. Four warnings that are false positives or intended effects are suppressed in place, each with its reason.
 

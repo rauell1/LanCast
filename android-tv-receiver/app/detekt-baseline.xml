@@ -26,7 +26,6 @@
     <ID>CyclomaticComplexMethod:UdpMediaReceiver.kt$UdpMediaReceiver$private fun ingestShard( frameId: Int, shardIndex: Int, shardCount: Int, fecBlockId: Int, fecBlockSize: Int, flags: Int, timestampUs: Long, payload: ByteArray )</ID>
     <ID>CyclomaticComplexMethod:UdpMediaReceiver.kt$UdpMediaReceiver$private fun sendNacks(nowNs: Long)</ID>
     <ID>CyclomaticComplexMethod:WakeCecController.kt$WakeCecController$fun generateQrMatrix(text: String): Array&lt;BooleanArray&gt;</ID>
-    <ID>EmptyFunctionBlock:NsdBroadcaster.kt$NsdBroadcaster.&lt;no name provided&gt;${ }</ID>
     <ID>LongMethod:CastReceiverServer.kt$CastReceiverServer$private fun handleClient(socket: Socket, onPaired: () -&gt; Unit): Boolean</ID>
     <ID>LongMethod:CastSurfaceScreen.kt$@Composable fun CastSurfaceScreen( width: Int, height: Int, fps: Double, bitrateMbps: Double, latencyMs: Double?, decodeMs: Double, droppedFrames: Long, decodedFrames: Long = 0L, p95JitterMs: Double = 0.0, videoQueueDepth: Int = 0, audioBufferMs: Int = 0, audioUnderruns: Int = 0, measuredAvOffsetMs: Double? = null, frameIntervalsMs: List&lt;Float&gt; = emptyList(), status: String, codecLabel: String, audioLabel: String, muted: Boolean, paused: Boolean, syncOffsetMs: Int, videoHealth: VideoHealth = VideoHealth.OK, onSurfaceChanged: (Surface?) -&gt; Unit, onMute: () -&gt; Unit, onAdjustSync: (Int) -&gt; Unit, onExportLog: () -&gt; Unit = {}, onRemote: (RemoteCommand) -&gt; Unit, onDisconnect: () -&gt; Unit, modifier: Modifier = Modifier )</ID>
     <ID>LongMethod:MainActivity.kt$MainActivity$override fun onCreate(savedInstanceState: Bundle?)</ID>
@@ -351,7 +350,6 @@
     <ID>MaxLineLength:SecurityVectorsTest.kt$SecurityVectorsTest$.</ID>
     <ID>MaxLineLength:SecurityVectorsTest.kt$SecurityVectorsTest$assertEquals(vectors.getString("pinScalar"), Spake2.passwordScalar(Spake2.AuthMode.PIN, "0427".toByteArray()).toString(16).padStart(64, '0'))</ID>
     <ID>MaxLineLength:SecurityVectorsTest.kt$SecurityVectorsTest$assertEquals(vectors.getString("tokenScalar"), Spake2.passwordScalar(Spake2.AuthMode.TOKEN, hex("tokenHex")).toString(16).padStart(64, '0'))</ID>
-    <ID>MaxLineLength:SecurityVectorsTest.kt$SecurityVectorsTest$try { PacketCipher(key, prefix).open(tampered, sealed); fail("tampered header accepted") } catch (_: SecurityException) { }</ID>
     <ID>MaxLineLength:SecurityVectorsTest.kt$SecurityVectorsTest$try { party.finish(ByteArray(65), "sender-0001", "receiver-0001"); fail("zero share accepted") } catch (_: SecurityException) { }</ID>
     <ID>MaxLineLength:SecurityVectorsTest.kt$SecurityVectorsTest$val</ID>
     <ID>MaxLineLength:SecurityVectorsTest.kt$SecurityVectorsTest$val receiver = Spake2.Party(Spake2.Role.RECEIVER, Spake2.AuthMode.PIN, pin, BigInteger(vectors.getString("receiverScalar"), 16))</ID>
@@ -359,7 +357,6 @@
     <ID>MaxLineLength:Spake2.kt$Hex$bytes.forEach { append(Character.forDigit((it.toInt() shr 4) and 0xf, 16)); append(Character.forDigit(it.toInt() and 0xf, 16)) }</ID>
     <ID>MaxLineLength:Spake2.kt$Hex$require(hex.length % 2 == 0 &amp;&amp; hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) { "Invalid hex value" }</ID>
     <ID>MaxLineLength:Spake2.kt$Spake2$val digest = sha256(concat(CONTEXT.toByteArray(Charsets.UTF_8), byteArrayOf(0), mode.wire.toByteArray(Charsets.UTF_8), byteArrayOf(0), password))</ID>
-    <ID>MaxLineLength:Spake2.kt$Spake2$val point = try { curve.decodePoint(bytes) } catch (e: Exception) { throw SecurityException("Peer sent an invalid SPAKE2 share") }</ID>
     <ID>MaxLineLength:StandbyScreen.kt$"Keep the TV and PC on the same Wi-Fi. If discovery is blocked, enter the address and four-digit PIN shown on the left. Trusted PCs reconnect without a PIN."</ID>
     <ID>MaxLineLength:StandbyScreen.kt$Text(if (availableUpdateVersion != null) "Install v$availableUpdateVersion update" else "Check for TV app update")</ID>
     <ID>MaxLineLength:TrustedSenderStore.kt$InMemoryTrustedSenderStore$require(TrustedSenderStore.ID_PATTERN.matches(senderId) &amp;&amp; token.size == TrustedSenderStore.TOKEN_BYTES) { "Invalid trust entry" }</ID>
@@ -405,19 +402,14 @@
     <ID>ReturnCount:TvGitHubUpdater.kt$TvGitHubUpdater$private fun compareVersions(left: String, right: String): Int</ID>
     <ID>ReturnCount:UdpMediaReceiver.kt$UdpMediaReceiver$private fun ingestShard( frameId: Int, shardIndex: Int, shardCount: Int, fecBlockId: Int, fecBlockSize: Int, flags: Int, timestampUs: Long, payload: ByteArray )</ID>
     <ID>ReturnCount:VideoStallDetector.kt$VideoStallDetector$fun update(nowMs: Long, receivedPackets: Long, decodedFrames: Long, paused: Boolean): VideoHealth</ID>
-    <ID>SwallowedException:CastReceiverServer.kt$CastReceiverServer$e: ReceiverHandshake.ProbeCompleted</ID>
-    <ID>SwallowedException:PacketCipher.kt$PacketCipher$e: AEADBadTagException</ID>
-    <ID>SwallowedException:PacketCipher.kt$PacketCipher$e: javax.crypto.BadPaddingException</ID>
-    <ID>SwallowedException:Spake2.kt$Spake2$e: Exception</ID>
     <ID>ThrowsCount:CastProtocol.kt$CastProtocol$@Throws(IOException::class) fun read(input: DataInputStream): Packet?</ID>
     <ID>ThrowsCount:CastReceiverServer.kt$CastReceiverServer$private fun handleClient(socket: Socket, onPaired: () -&gt; Unit): Boolean</ID>
-    <ID>ThrowsCount:PacketCipher.kt$PacketCipher$fun open(header: ByteArray, sealed: ByteArray): ByteArray</ID>
     <ID>ThrowsCount:TvGitHubUpdater.kt$TvGitHubUpdater$private fun downloadFile(url: String, target: File, onProgress: (String) -&gt; Unit)</ID>
     <ID>ThrowsCount:TvGitHubUpdater.kt$TvGitHubUpdater$private fun downloadLatestApk(activity: Activity, onProgress: (String) -&gt; Unit): File?</ID>
+    <ID>TooGenericExceptionCaught:AudioStreamPlayer.kt$AudioStreamPlayer$e: Exception</ID>
     <ID>TooGenericExceptionCaught:CastReceiverServer.kt$CastReceiverServer$e: Exception</ID>
     <ID>TooGenericExceptionCaught:HardwareVideoDecoder.kt$HardwareVideoDecoder$e: Exception</ID>
     <ID>TooGenericExceptionCaught:MainActivity.kt$MainActivity$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:Spake2.kt$Spake2$e: Exception</ID>
     <ID>TooGenericExceptionCaught:TvGitHubUpdater.kt$TvGitHubUpdater$e: Exception</ID>
     <ID>TooManyFunctions:AudioStreamPlayer.kt$AudioStreamPlayer</ID>
     <ID>TooManyFunctions:HardwareVideoDecoder.kt$HardwareVideoDecoder</ID>

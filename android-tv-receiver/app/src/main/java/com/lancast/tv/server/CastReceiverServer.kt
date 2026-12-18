@@ -182,7 +182,7 @@ class CastReceiverServer(
                             CastProtocol.LEGACY_VERSION)
                     } catch (_: IOException) { }
                     if (running.get()) onStatus(e.message ?: "Sender uses an older protocol")
-                } catch (e: ReceiverHandshake.ProbeCompleted) {
+                } catch (_: ReceiverHandshake.ProbeCompleted) {
                     graceful = true
                 } catch (e: ReceiverHandshake.Rejected) {
                     if (running.get()) onStatus("Pairing refused: ${e.message}")

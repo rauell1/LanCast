@@ -1,7 +1,6 @@
 package com.lancast.tv.security
 
 import java.nio.ByteBuffer
-import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -31,10 +30,9 @@ class PacketCipher(key: ByteArray, private val noncePrefix: ByteArray) {
         if (sealed.size < TAG_BYTES) throw SecurityException("Encrypted packet is truncated")
         cipher.init(Cipher.DECRYPT_MODE, keySpec, GCMParameterSpec(TAG_BITS, nextNonce()))
         cipher.updateAAD(header)
-        return try { cipher.doFinal(sealed) } catch (e: AEADBadTagException) {
-            throw SecurityException("Encrypted packet failed authentication")
-        } catch (e: javax.crypto.BadPaddingException) {
-            throw SecurityException("Encrypted packet failed authentication")
+        // AEADBadTagException is a BadPaddingException; older providers throw the parent type.
+        return try { cipher.doFinal(sealed) } catch (e: javax.crypto.BadPaddingException) {
+            throw SecurityException("Encrypted packet failed authentication", e)
         }
     }
 

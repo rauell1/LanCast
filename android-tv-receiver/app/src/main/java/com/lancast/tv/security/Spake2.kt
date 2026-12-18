@@ -19,6 +19,8 @@ import javax.crypto.spec.SecretKeySpec
  * four-digit PIN, or a 256-bit trust token the TV issued after an earlier PIN pairing.
  */
 object Spake2 {
+    private const val INVALID_SHARE = "Peer sent an invalid SPAKE2 share"
+
     const val CONTEXT = "LanCast-SPAKE2-P256-SHA256-v2"
     const val M_HEX = "02886e2f97ace46e55ba9dd7242579f2993b64e16ef3dcab95afd497333d8fa12f"
     const val N_HEX = "03d8bbd6c639c62937b04d997f38c3770719c629d7014d49a24b4f98baa1292b49"
@@ -102,8 +104,13 @@ object Spake2 {
     }
 
     fun decodePoint(bytes: ByteArray): ECPoint {
-        val point = try { curve.decodePoint(bytes) } catch (e: Exception) { throw SecurityException("Peer sent an invalid SPAKE2 share") }
-        if (point.isInfinity || !point.isValid) throw SecurityException("Peer sent an invalid SPAKE2 share")
+        val point = try {
+            require(bytes.isNotEmpty()) { "empty share" }
+            curve.decodePoint(bytes)
+        } catch (e: IllegalArgumentException) {
+            throw SecurityException(INVALID_SHARE, e)
+        }
+        if (point.isInfinity || !point.isValid) throw SecurityException(INVALID_SHARE)
         return point
     }
 

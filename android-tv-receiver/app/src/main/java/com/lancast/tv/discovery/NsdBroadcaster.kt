@@ -60,8 +60,9 @@ class NsdBroadcaster(
             override fun onRegistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
                 onStatus("mDNS registration unavailable; manual IP still works")
             }
-            override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) { }
-            override fun onUnregistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) { }
+            // Unregistering only happens on shutdown, when there is no one left to tell.
+            override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) = Unit
+            override fun onUnregistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) = Unit
         }
         registrationListener = listener
         try { nsdManager.registerService(info, NsdManager.PROTOCOL_DNS_SD, listener) }
