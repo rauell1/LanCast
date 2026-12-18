@@ -2,6 +2,11 @@
 
 All notable changes to LanCast are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- **Copy diagnostics** (next to the telemetry chart, and in `Ctrl+K`): copies a short plain-text report for bug reports, covering the app and OS version, connection and transport, stream settings, the last 10 seconds of sender stats and the TV's stats. It leaves out the PIN, keys, trust tokens, the TV's address, name and ID, window titles, clipboard text and screen content (`src/diagnostics.ts`, unit tested).
+
 ## [2.0.5] 2026-12-18
 
 ### Fixed

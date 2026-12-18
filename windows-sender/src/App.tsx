@@ -10,6 +10,7 @@ import { LanToolsDrawer } from "./components/LanToolsDrawer";
 import { SourcePicker } from "./components/SourcePicker";
 import { StreamSettingsPanel } from "./components/StreamSettings";
 import { TelemetryChart, type TelemetryPoint } from "./components/TelemetryChart";
+import { buildDiagnostics } from "./diagnostics";
 import { WebReceiverView } from "./components/WebReceiverView";
 import { AdaptiveBitrateController, computeSteppedQuality } from "./adaptiveBitrate";
 import { audioCodecLabel, codecLabel } from "./codecs";
@@ -27,6 +28,7 @@ import {
   CastStatus,
   type ClipboardHistoryEntry,
   type HdrMode,
+  type HostInfo,
   type LanWebReceiverState,
   type MediaDropRequest,
   type NativeCaptureCapabilities,
@@ -944,6 +946,30 @@ export default function App() {
     setNotice("Performance log exported (no PIN, tokens, keys, or screen content included).");
   };
 
+  const copyDiagnostics = async () => {
+    let host: HostInfo | null = null;
+    try { host = (await window.lancast.system.getHostInfo?.()) ?? null; } catch { /* Browser preview */ }
+    const report = buildDiagnostics({
+      generatedAt: new Date(),
+      host,
+      status: statusRef.current,
+      casting,
+      paused,
+      settings: settingsRef.current,
+      activeCodec,
+      activeAudioCodec,
+      activePipeline,
+      telemetry,
+      notice,
+    });
+    try {
+      await navigator.clipboard.writeText(report);
+      setNotice("Diagnostics copied. Paste them into your bug report (no PIN, keys, TV address or screen content included).");
+    } catch (error) {
+      setNotice(`Could not copy diagnostics: ${messageOf(error)}`);
+    }
+  };
+
   const runNetworkTest = async () => {
     if (!statusRef.current.paired || testingNetwork) return;
     setTestingNetwork(true);
@@ -1189,6 +1215,13 @@ export default function App() {
         keywords: "json download stats diagnostics",
         disabled: telemetry.length === 0,
         run: exportPerfLog,
+      },
+      {
+        id: "copy-diagnostics",
+        label: "Copy diagnostics for a bug report",
+        category: "Quality",
+        keywords: "support bug report help debug black screen",
+        run: () => void copyDiagnostics(),
       },
       {
         id: "disconnect",
@@ -1638,6 +1671,7 @@ export default function App() {
                     points={telemetry.slice(-30)}
                     backPressure={status.backPressure}
                     onExportLog={exportPerfLog}
+                    onCopyDiagnostics={() => void copyDiagnostics()}
                     onResetStats={() => {
                       setTelemetry([]);
                       setNotice("Telemetry history cleared.");

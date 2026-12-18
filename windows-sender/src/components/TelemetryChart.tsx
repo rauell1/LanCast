@@ -20,6 +20,7 @@ interface Props {
   points: TelemetryPoint[];
   backPressure: boolean;
   onExportLog?: () => void;
+  onCopyDiagnostics?: () => void;
   onResetStats?: () => void;
 }
 
@@ -44,7 +45,7 @@ function getPointCoords(values: number[], index: number, width: number, height: 
   return { x, y };
 }
 
-export function TelemetryChart({ points, backPressure, onExportLog, onResetStats }: Props) {
+export function TelemetryChart({ points, backPressure, onExportLog, onCopyDiagnostics, onResetStats }: Props) {
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
 
   if (points.length === 0) return null;
@@ -148,8 +149,13 @@ export function TelemetryChart({ points, backPressure, onExportLog, onResetStats
         </span>
       </div>
 
-      {(onExportLog || onResetStats) && (
+      {(onExportLog || onCopyDiagnostics || onResetStats) && (
         <div className="button-row" style={{ marginTop: 8 }}>
+          {onCopyDiagnostics && (
+            <button className="button button-quiet small-button" onClick={onCopyDiagnostics}>
+              Copy diagnostics
+            </button>
+          )}
           {onExportLog && (
             <button className="button button-quiet small-button" onClick={onExportLog}>
               Export log (JSON)

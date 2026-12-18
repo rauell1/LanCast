@@ -10,6 +10,7 @@ import type {
   LanWebReceiverState,
   MediaDropRequest,
   NativeCaptureCapabilities,
+  HostInfo,
   SmokeTarget,
   PairResult,
   ReceiverDevice,
@@ -132,6 +133,7 @@ const api: LanCastApi = {
     openExternal: (url) => ipcRenderer.invoke("system:openExternal", url) as Promise<void>,
     getPowerState: () => ipcRenderer.invoke("system:getPowerState") as Promise<boolean>,
     getAppPrefs: () => ipcRenderer.invoke("system:getAppPrefs") as Promise<AppPrefs>,
+    getHostInfo: () => ipcRenderer.invoke("system:getHostInfo") as Promise<HostInfo>,
     setAppPrefs: (prefs) => ipcRenderer.invoke("system:setAppPrefs", prefs) as Promise<AppPrefs>,
     onPowerState: (callback) => {
       const listener = (_event: Electron.IpcRendererEvent, value: boolean) => callback(value);
