@@ -108,4 +108,16 @@ describe("LanCast encrypted session", () => {
     await waitFor(() => controls.length === 2);
     expect(controls).toEqual(["pause", "quality-up"]);
   });
+
+  it("reports the TV's own black-screen diagnosis and ignores unknown values", async () => {
+    const { statuses, receiver, session } = setup();
+    const port = await receiver.listen();
+    await session.connect({ host: "127.0.0.1", port, pin: "0427", remember: false });
+    const stats = (videoHealth: unknown) => new TextEncoder().encode(JSON.stringify({ decodedFrames: 0, videoHealth }));
+    receiver.sendSecure(MESSAGE.STATS, stats("NO_VIDEO_ARRIVING"));
+    await waitFor(() => statuses.at(-1)?.tvStats?.videoHealth === "NO_VIDEO_ARRIVING");
+    receiver.sendSecure(MESSAGE.STATS, stats("<script>"));
+    await waitFor(() => statuses.at(-1)?.tvStats !== undefined && statuses.at(-1)?.tvStats?.videoHealth === undefined);
+    expect(statuses.at(-1)?.tvStats?.decodedFrames).toBe(0);
+  });
 });

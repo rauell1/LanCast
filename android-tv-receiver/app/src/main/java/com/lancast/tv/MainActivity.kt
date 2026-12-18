@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -31,6 +32,8 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import com.lancast.tv.decoder.AudioStreamPlayer
 import com.lancast.tv.decoder.HardwareVideoDecoder
+import com.lancast.tv.decoder.VideoHealth
+import com.lancast.tv.decoder.VideoStallDetector
 import com.lancast.tv.discovery.LocalNetworkInfo
 import com.lancast.tv.discovery.NsdBroadcaster
 import com.lancast.tv.security.PreferencesTrustedSenderStore
@@ -44,6 +47,7 @@ import com.lancast.tv.updater.TvGitHubUpdater
 import kotlinx.coroutines.launch
 import java.net.Inet4Address
 import java.net.NetworkInterface
+import java.util.concurrent.atomic.AtomicLong
 
 private data class ReceiverUiState(
     val connected: Boolean = false,
@@ -74,6 +78,7 @@ private data class ReceiverUiState(
     val syncOffsetMs: Int = 0,
     val codecLabel: String = "H.264",
     val audioLabel: String = "PCM",
+    val videoHealth: VideoHealth = VideoHealth.OK,
     val trustedSenders: List<TrustedSender> = emptyList()
 )
 
@@ -88,6 +93,8 @@ class MainActivity : ComponentActivity() {
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private val pinRefreshHandler = Handler(Looper.getMainLooper())
+    private val receivedVideoPackets = AtomicLong()
+    private val stallDetector = VideoStallDetector()
     private val pinRefreshTask = object : Runnable {
         override fun run() {
             if (::pinManager.isInitialized && !uiState.connected) {
@@ -143,8 +150,10 @@ class MainActivity : ComponentActivity() {
                         muted = if (connected) false else uiState.muted,
                         latencyMs = null,
                         decodedFrames = if (connected) uiState.decodedFrames else 0L,
-                        paused = false
+                        paused = false,
+                        videoHealth = VideoHealth.OK
                     )
+                    if (!connected) synchronized(stallDetector) { stallDetector.clear() }
                     if (connected) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     else {
                         window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -189,6 +198,9 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 videoDecoder.configure(width, height, codec, fps, hdr10)
+                synchronized(stallDetector) {
+                    stallDetector.reset(SystemClock.elapsedRealtime(), receivedVideoPackets.get(), videoDecoder.decodedFrames)
+                }
                 try {
                     audioPlayer.setSyncOffsetMs(uiState.syncOffsetMs)
                     audioPlayer.start(audioCodec, lowLatency, audioChannels)
@@ -196,7 +208,10 @@ class MainActivity : ComponentActivity() {
                     runOnUiThread { uiState = uiState.copy(status = "Video connected; audio unavailable: ${e.message ?: "AudioTrack error"}") }
                 }
             },
-            onVideo = { bytes, timestampUs, keyFrame -> videoDecoder.queueFrame(bytes, timestampUs, keyFrame) },
+            onVideo = { bytes, timestampUs, keyFrame ->
+                receivedVideoPackets.incrementAndGet()
+                videoDecoder.queueFrame(bytes, timestampUs, keyFrame)
+            },
             onAudio = { bytes, timestampUs -> audioPlayer.enqueue(bytes, timestampUs) },
             onStats = { fps, bitrate ->
                 val vPts = videoDecoder.lastRenderedPtsUs
@@ -204,6 +219,9 @@ class MainActivity : ComponentActivity() {
                 val avOffset = if (vPts > 0L && aPts > 0L) (aPts - vPts) / 1_000.0 else null
                 val intervals = videoDecoder.snapshotFrameIntervals()
                 val jitter = videoDecoder.p95JitterMs()
+                val health = synchronized(stallDetector) {
+                    stallDetector.update(SystemClock.elapsedRealtime(), receivedVideoPackets.get(), videoDecoder.decodedFrames, uiState.paused)
+                }
                 runOnUiThread {
                     uiState = uiState.copy(
                         fps = fps,
@@ -216,7 +234,8 @@ class MainActivity : ComponentActivity() {
                         audioBufferMs = audioPlayer.bufferedMs,
                         audioUnderruns = audioPlayer.underrunCount,
                         measuredAvOffsetMs = avOffset,
-                        frameIntervalsMs = intervals
+                        frameIntervalsMs = intervals,
+                        videoHealth = health
                     )
                 }
             },
@@ -236,6 +255,7 @@ class MainActivity : ComponentActivity() {
                     .put("audioUnderruns", audioPlayer.underrunCount)
                     .put("droppedFrames", videoDecoder.droppedFrames)
                     .put("decodedFrames", videoDecoder.decodedFrames)
+                    .put("videoHealth", uiState.videoHealth.name)
             },
             onClipboardSync = { text ->
                 runOnUiThread {
@@ -298,6 +318,7 @@ class MainActivity : ComponentActivity() {
                         muted = uiState.muted,
                         paused = uiState.paused,
                         syncOffsetMs = uiState.syncOffsetMs,
+                        videoHealth = uiState.videoHealth,
                         onSurfaceChanged = { surface: Surface? -> videoDecoder.setSurface(surface) },
                         onRemote = { command -> handleRemote(command) },
                         onMute = {
