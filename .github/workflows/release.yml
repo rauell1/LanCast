@@ -115,6 +115,9 @@ jobs:
           CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
         run: npm run dist:win
+      - name: Smoke test the packaged app
+        working-directory: windows-sender
+        run: npm run smoke:packaged
       - name: Upload Windows release files
         uses: actions/upload-artifact@v4
         with:
@@ -137,7 +140,7 @@ jobs:
         working-directory: windows-sender
         run: |
           npm install --no-audit --no-fund
-          npm install --no-save --no-audit --no-fund electron@45.6.1 electron-builder@26.18.0
+          npm install --no-save --no-audit --no-fund electron@45.6.1 electron-builder@26.18.0 tsx
       - name: Match the app version to the release tag
         working-directory: windows-sender
         shell: bash
@@ -147,6 +150,9 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
         run: npm run dist:mac
+      - name: Smoke test the packaged app
+        working-directory: windows-sender
+        run: npm run smoke:packaged
       - name: Upload macOS release files
         uses: actions/upload-artifact@v4
         with:
@@ -171,7 +177,7 @@ jobs:
         working-directory: windows-sender
         run: |
           npm install --no-audit --no-fund
-          npm install --no-save --no-audit --no-fund electron@45.6.1 electron-builder@26.18.0
+          npm install --no-save --no-audit --no-fund electron@45.6.1 electron-builder@26.18.0 tsx
       - name: Match the app version to the release tag
         working-directory: windows-sender
         shell: bash
@@ -179,6 +185,9 @@ jobs:
       - name: Package Linux AppImage and DEB
         working-directory: windows-sender
         run: npm run dist:linux
+      - name: Smoke test the packaged app
+        working-directory: windows-sender
+        run: xvfb-run -a npm run smoke:packaged
       - name: Upload Linux release files
         uses: actions/upload-artifact@v4
         with:

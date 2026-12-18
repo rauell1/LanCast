@@ -4,6 +4,13 @@ All notable changes to LanCast are listed here. Versions follow [Semantic Versio
 
 ## [Unreleased]
 
+### Fixed
+- **No picture or sound on the TV from the desktop app (since 1.3.0):** The renderer handed each video and audio packet to the main process over a `MessagePort` and *transferred* its buffer. Electron's `MessagePortMain` cannot receive transferred `ArrayBuffer`s and delivers such messages as `null`, so the main process dropped every media packet while the TV received only the stream settings. Buffers are now cloned instead (`preload.ts`). Unit tests could not see this because they do not run Electron.
+- **Test pattern stayed selected after Refresh:** switching between the Displays and App windows tabs no longer replaces the built-in test pattern with a screen.
+
+### Added
+- **Packaged-app smoke test** (`npm run smoke:packaged`). It starts a fake TV, launches the built app with `LANCAST_SMOKE_TEST=127.0.0.1:<port>:<pin>` so it pairs and casts the test pattern by itself, and passes only when a keyframe and a steady run of video frames arrive. It runs in Windows CI on every push and on Windows, macOS and Linux before every release. The variable only accepts loopback addresses and uses a throwaway profile folder.
+
 ### Changed
 - **Release notes and the app now match what LanCast really does.** The 2.0.0 notes described some features as shipped that only have their groundwork in place. They are now listed under **Not finished yet** in `README.md` and tracked in the new `ROADMAP.md`:
   - **Remote input from the TV** is a preview: the PC shows the events but does not act on them. The setting is now called **Remote input preview (from TV)**.

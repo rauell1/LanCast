@@ -15,6 +15,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p electron/tsconfig.json --noEmit",
     "test": "vitest run",
     "test:v3": "vitest run .node.test.ts",
+    "smoke:packaged": "tsx scripts/smoke-packaged.ts",
     "dist:win": "npm run build:electron && electron-builder --win portable nsis",
     "dist:mac": "npm run build:electron && electron-builder --mac dmg zip",
     "dist:linux": "npm run build:electron && electron-builder --linux AppImage deb",

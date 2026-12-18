@@ -10,6 +10,7 @@ import type {
   LanWebReceiverState,
   MediaDropRequest,
   NativeCaptureCapabilities,
+  SmokeTarget,
   PairResult,
   ReceiverDevice,
   RemoteAction,
@@ -36,12 +37,14 @@ const api: LanCastApi = {
     connectExtra: (request) => ipcRenderer.invoke("cast:connectExtra", request) as Promise<PairResult>,
     disconnectReceiver: (receiverId) => ipcRenderer.invoke("cast:disconnectReceiver", receiverId) as Promise<void>,
     sendPacket: (type, flags, timestampUs, payload) => {
-      // Zero-copy MessagePort fast-path for high-rate VIDEO (5) and AUDIO (6) frames.
+      // MessagePort fast path for high-rate VIDEO (5) and AUDIO (6) frames: no invoke round trip.
+      // The buffer is cloned, not transferred: Electron's MessagePortMain cannot receive transferred
+      // ArrayBuffers and delivers such messages as null, which silently dropped all media (black TV).
       if (mediaPort && (type === 5 || type === 6)) {
         const buffer = payload.byteOffset === 0 && payload.byteLength === payload.buffer.byteLength
           ? payload.buffer
           : payload.slice().buffer;
-        mediaPort.postMessage({ type, flags, timestampUs, buffer }, [buffer]);
+        mediaPort.postMessage({ type, flags, timestampUs, buffer });
         return Promise.resolve(true);
       }
       return ipcRenderer.invoke("cast:sendPacket", type, flags, timestampUs, payload) as Promise<boolean>;
@@ -135,6 +138,9 @@ const api: LanCastApi = {
       ipcRenderer.on("system:powerState", listener);
       return () => ipcRenderer.removeListener("system:powerState", listener);
     },
+  },
+  smoke: {
+    getTarget: () => ipcRenderer.invoke("smoke:getTarget") as Promise<SmokeTarget | null>,
   },
 };
 

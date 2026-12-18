@@ -277,6 +277,16 @@ export interface LanCastApi {
     setAppPrefs(prefs: Partial<AppPrefs>): Promise<AppPrefs>;
     openExternal(url: string): Promise<void>;
   };
+  /** Present only in the desktop app; returns a target only during a packaged-app smoke test. */
+  smoke?: {
+    getTarget(): Promise<SmokeTarget | null>;
+  };
+}
+
+export interface SmokeTarget {
+  host: string;
+  port: number;
+  pin: string;
 }
 
 declare global {
