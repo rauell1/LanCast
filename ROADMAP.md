@@ -30,6 +30,12 @@ The 2.0 release notes announced these, but only the groundwork is in place. Each
 5. **Clock-synchronised Multi-TV playback.**
    - *Exists:* sending one encoded stream to several TVs (`electron/multiCastManager.ts`).
    - *Missing:* a shared playout clock, so every TV presents each frame at the same moment and stays in step.
+6. **HDR10.**
+   - *Exists:* the TV configures BT.2020 / PQ decoding when CONFIG says `hdr10`, and the PC has 10-bit codec strings (`src/codecs.ts`).
+   - *Missing:* an HDR capture path. Electron capture and the sRGB canvas give 8-bit SDR frames, so the PC now always sends SDR and says so.
+7. **5.1 / 7.1 surround.**
+   - *Exists:* the TV opens 5.1 and 7.1 `AudioTrack`s when CONFIG asks for them.
+   - *Missing:* multichannel capture and encoding on the PC, and a multichannel Opus header on the TV (`AudioStreamPlayer.buildOpusHead()` is stereo only). The PC now always sends stereo and says so.
 
 ## Reliability
 

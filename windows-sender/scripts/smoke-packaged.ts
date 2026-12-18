@@ -37,9 +37,13 @@ function findExecutable(): string {
 }
 
 function summarize(receiver: FakeReceiver) {
+  const configPacket = receiver.received.find((packet) => packet.type === MESSAGE.CONFIG);
+  const config = configPacket ? JSON.parse(new TextDecoder().decode(configPacket.payload)) as Record<string, unknown> : null;
   const video = receiver.received.filter((packet) => packet.type === MESSAGE.VIDEO || packet.type === MESSAGE.VIDEO_FRAGMENT);
   return {
-    config: receiver.received.some((packet) => packet.type === MESSAGE.CONFIG),
+    config: config !== null,
+    // CONFIG must describe what is really sent: stereo audio and SDR video.
+    configHonest: config !== null && config.audioChannels === 2 && config.hdr10 === false,
     videoPackets: video.length,
     keyframe: video.some((packet) => (packet.flags & FLAG_KEY_FRAME) !== 0 && packet.payload.length > 0),
     videoBytes: video.reduce((sum, packet) => sum + packet.payload.length, 0),
@@ -75,9 +79,9 @@ async function main(): Promise<number> {
   if (exited === null) child.kill();
   await receiver.close();
 
-  const passed = result.config && result.keyframe && result.videoPackets >= REQUIRED_VIDEO_PACKETS;
+  const passed = result.config && result.configHonest && result.keyframe && result.videoPackets >= REQUIRED_VIDEO_PACKETS;
   console.log(
-    `[smoke] ${passed ? "PASS" : "FAIL"}: config=${result.config} keyframe=${result.keyframe} ` +
+    `[smoke] ${passed ? "PASS" : "FAIL"}: config=${result.config} configHonest=${result.configHonest} keyframe=${result.keyframe} ` +
     `videoPackets=${result.videoPackets} videoBytes=${result.videoBytes} packetsByType=${JSON.stringify(result.byType)} after ${Date.now() - started} ms` +
     (exited !== null ? ` (app exited early with code ${exited})` : ""),
   );

@@ -142,7 +142,7 @@ test("LanWebReceiverServer serves Phone Remote, enforces token auth, and routes 
   }
 });
 
-test("matchAutoProfile classifies Gaming, Cinema HDR10/5.1, and Office/Virtual Display", () => {
+test("matchAutoProfile classifies Gaming, Cinema, and Office/Virtual Display", () => {
   const game = matchAutoProfile({ name: "Steam — Cyberpunk 2077", kind: "window" }, true);
   assert.equal(game?.id, "gaming");
   assert.equal(game?.patch.fps, 120);
@@ -151,8 +151,9 @@ test("matchAutoProfile classifies Gaming, Cinema HDR10/5.1, and Office/Virtual D
   const cinema4k = matchAutoProfile({ name: "Media Player — 4K HDR Demo", kind: "window" }, true);
   assert.equal(cinema4k?.id, "cinema");
   assert.equal(cinema4k?.patch.resolution, 2160);
-  assert.equal(cinema4k?.patch.hdrMode, "hdr10");
-  assert.equal(cinema4k?.patch.audioChannels, 6);
+  // HDR10 and surround are not built yet, so no profile may switch them on.
+  assert.equal(cinema4k?.patch.hdrMode, "sdr");
+  assert.equal(cinema4k?.patch.audioChannels, 2);
 
   const office = matchAutoProfile({ name: "Extended Wireless TV", kind: "screen", isVirtualDisplay: true }, false);
   assert.equal(office?.id, "office");
