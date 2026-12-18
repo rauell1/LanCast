@@ -13,7 +13,7 @@ import {
   type ControlAction,
   type ParsedPacket,
 } from "../shared/protocol";
-import type { AudioCodecName, CastStatus, MediaDropRequest, TransportMode, VideoCodecName } from "../src/types";
+import { TV_VIDEO_HEALTH, type AudioCodecName, type CastStatus, type MediaDropRequest, type TransportMode, type TvVideoHealth, type VideoCodecName } from "../src/types";
 import { PingTracker } from "./pingTracker";
 import { bytesToHex, constantTimeEqual, hexToBytes, PacketCipher, Spake2Party, type AuthMode, type Spake2Result } from "./secureChannel";
 import type { TrustStore } from "./trustStore";
@@ -594,6 +594,9 @@ export class CastSession {
             droppedFrames: Number(stats.droppedFrames) || 0,
             decodedFrames,
             udpFrames: tvUdpFrames,
+            videoHealth: (TV_VIDEO_HEALTH as readonly unknown[]).includes(stats.videoHealth)
+              ? stats.videoHealth as TvVideoHealth
+              : undefined,
           },
         });
         return;

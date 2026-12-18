@@ -388,9 +388,12 @@ export async function startCapture(
 
   let selectedConfig: EncoderConfigLike | null = null;
   let selectedCodec: VideoCodecName = "h264";
-  search: for (const codec of codecCandidates(settings.codec, receiverCodecs, settings.hdrMode ?? "sdr")) {
+  // Capture is 8-bit SDR (Electron desktop capture, sRGB canvas), so the stream is always SDR.
+  // Asking for HDR10 would only tag SDR pixels as PQ on the TV. See ROADMAP.md.
+  const hdrMode = "sdr" as const;
+  search: for (const codec of codecCandidates(settings.codec, receiverCodecs, hdrMode)) {
     const accelerations = codec === "h264" ? (["prefer-hardware", "prefer-software"] as const) : (["prefer-hardware"] as const);
-    for (const codecStr of codecStrings(codec, settings.resolution, settings.fps, settings.hdrMode ?? "sdr")) {
+    for (const codecStr of codecStrings(codec, settings.resolution, settings.fps, hdrMode)) {
       const baseConfig: Omit<EncoderConfigLike, "hardwareAcceleration"> = {
         codec: codecStr,
         width: frameWidth,
@@ -988,12 +991,13 @@ export async function startCapture(
     width: frameWidth,
     height: frameHeight,
     videoCodec: selectedCodec,
-    hdrMode: settings.hdrMode ?? "sdr",
-    hdr10: (settings.hdrMode ?? "sdr") === "hdr10",
+    hdrMode,
+    hdr10: false,
     lowLatency: settings.lowLatency,
     audioCodec: audioAvailable ? selectedAudioCodec : "pcm_s16le",
     audioSampleRate: AUDIO_SAMPLE_RATE,
-    audioChannels: settings.audioChannels ?? AUDIO_CHANNELS,
+    // Audio is always encoded as stereo; telling the TV otherwise made it play stereo as surround.
+    audioChannels: AUDIO_CHANNELS,
     audioRouting: settings.audioRouting ?? (settings.systemAudio ? "system" : "off"),
     transport: settings.transport ?? "auto",
     captureEngine: settings.captureEngine ?? "auto",

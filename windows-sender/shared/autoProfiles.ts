@@ -46,7 +46,7 @@ export function matchAutoProfile(
   if (CINEMA_RE.test(name)) {
     return {
       id: "cinema",
-      label: allow4k ? "Cinema 4K HDR10 · 5.1" : "Cinema HDR10 · 5.1",
+      label: allow4k ? "Cinema 4K · Hi-Fi audio" : "Cinema · Hi-Fi audio",
       reason: `Matched media player "${name}"`,
       patch: {
         resolution: allow4k ? 2160 : 1080,
@@ -55,8 +55,8 @@ export function matchAutoProfile(
         lowLatency: false,
         transport: "udp-fec",
         codec: "h265",
-        hdrMode: "hdr10",
-        audioChannels: 6,
+        hdrMode: "sdr",
+        audioChannels: 2,
         audioCodec: "opus_510",
       },
     };

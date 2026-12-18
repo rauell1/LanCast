@@ -15,7 +15,7 @@ LanCast is an open source, local network screen and audio casting suite. It has 
 
 - **Encrypted casting (Protocol v2 & v3).** Pairing uses SPAKE2 (RFC 9382) with the TV's PIN or QR code, and every packet after that is sealed with AES-256-GCM. Someone else on the Wi-Fi cannot watch the stream or guess the PIN offline.
 - **UDP + XOR-FEC low-latency transport.** Dual-plane transport pairs a reliable TCP control channel (`8989`) with an encrypted UDP media channel (`8990`) featuring XOR Forward Error Correction and NACK recovery to prevent Wi-Fi head-of-line stalls.
-- **10-bit HDR10, AV1 / H.265 / H.264 & 5.1 / 7.1 Surround.** Hardware-accelerated AV1, HEVC Main10 HDR10, and H.264 up to 4K 120 FPS alongside Opus up to 510 kbps, lossless 24-bit PCM, and 5.1 / 7.1 surround sound. Audio is captured from the whole system; per-app audio is [planned](ROADMAP.md).
+- **AV1 / H.265 / H.264 & Hi-Fi audio.** Hardware-accelerated AV1, H.265 and H.264 up to 4K 120 FPS, with stereo Opus up to 510 kbps or lossless 24-bit PCM. Audio is captured from the whole system; per-app audio, surround and HDR10 are [planned](ROADMAP.md).
 - **Multi-TV & Zero-Install Web Receiver.** Send one encoded stream to several TVs at once (each TV plays it independently, so they can drift slightly apart), or open LanCast's built-in LAN Web Receiver directly in any smart TV, tablet, or laptop browser.
 - **QR Pairing, Remembered TVs & WoL / HDMI-CEC.** Pair via 4-digit PIN or QR code, reconnect automatically to trusted TVs, and wake sleeping TVs via Wake-on-LAN and HDMI-CEC active source switching.
 - **Studio Sender Dashboard & Command Palette (`Ctrl+K`).** Three-column studio workspace with live output preview monitor, hover-scrubbing bitrate/latency telemetry, per-TV profiles, and keyboard-first shortcuts (`Ctrl+K`, `Ctrl+Shift+P`, `M`, `K`).
@@ -32,7 +32,10 @@ Some 2.0 release notes described these as shipped, but they are not working yet.
 - **Remote input from the TV (mouse, keyboard, gamepad).** The TV sends encrypted `HID_INPUT` events and the sender decodes and lists them as a preview, but it does not move the mouse, type or create a virtual gamepad on the PC.
 - **Extend the desktop to the TV (virtual display).** The sender can detect an installed Windows IDD virtual display driver but does not create or capture a virtual monitor. Cast a display or window instead.
 - **Per-app audio.** Only whole-system audio is captured, so notifications and other sounds go to the TV too.
+- **HDR10.** Capture is 8-bit SDR, so the stream is always SDR. The TV side can already play HDR10, but the PC cannot capture HDR yet.
+- **5.1 / 7.1 surround.** Audio is always encoded as stereo. The TV side can already play surround, but the PC cannot capture or encode it yet.
 - **Native DXGI capture engine.** Capture always uses Electron desktop capture with WebCodecs encoding.
+- **Media and APK drop.** Only the file's name and size were ever sent to the TV, never the file, so the drop card has been removed for now.
 - **Clock-synchronised Multi-TV playback.** Multi-TV sends the same stream to every TV, but each TV keeps its own playback clock.
 
 ## Download

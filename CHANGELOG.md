@@ -4,8 +4,22 @@ All notable changes to LanCast are listed here. Versions follow [Semantic Versio
 
 ## [Unreleased]
 
+### Security
+- **The LAN web page on port 8991 gave away its own access token.** `/` and `/remote` were served to anyone on the network without a token, but the page contains the token, so any device on the same Wi-Fi could read it and then write to the PC's clipboard, pause or mute the cast, and send input events. The page now needs the token too (from the link or QR code in the PC app), tokens are 128-bit random values instead of 6-digit `Math.random()` numbers, comparisons are constant-time, an address is locked out for a minute after 10 wrong tokens, and the page sends `no-referrer`, `nosniff` and `DENY` framing headers (`lanWebReceiverServer.ts`).
+- **Update downloads and help links were checked before URL normalisation.** A URL such as `.../LanCast/releases/download/../../../other/repo/...` passed the check, but was then fetched from another repository and run as the installer. URLs are now parsed and normalised first, and encoded or backslash path tricks are refused (`updater.ts`, `main.ts`).
+
+### Added
+- **The TV explains a black screen.** When a stream is set up but no picture appears, LanCast TV now says why, on screen, even with the stats bar hidden: either **no video is arriving from the PC** (with a hint to update the PC app or switch to TCP) or **video is arriving but this TV can't decode it** (with a hint to choose H.264 or a lower resolution). A still desktop that sends few frames is not treated as a problem, and neither is a pause (`VideoStallDetector.kt`, unit tested).
+- **The PC shows the TV's diagnosis too.** The TV includes its verdict in its STATS messages, and the PC app shows the same advice as a notice while casting.
+- **Copy diagnostics** (next to the telemetry chart, and in `Ctrl+K`): copies a short plain-text report for bug reports, covering the app and OS version, connection and transport, stream settings, the last 10 seconds of sender stats and the TV's stats. It leaves out the PIN, keys, trust tokens, the TV's address, name and ID, window titles, clipboard text and screen content (`src/diagnostics.ts`, unit tested).
+
 ### Changed
+- **Media / APK drop is removed from LAN Tools.** It only ever sent the file's name and size, never the file. The phone remote page now says its trackpad is a preview that doesn't move the PC cursor.
 - **Linting in CI.** The sender is linted with oxlint (`npm run lint`), which replaces the old `lint` script that only ran `tsc`. typescript-eslint does not support TypeScript 7 yet. The TV app runs detekt with a baseline of the 413 findings that existed when it was added, almost all magic numbers and long lines, so only new findings fail the build. One unused constant (`STATS_WINDOW_NS`) and one unused test import were removed.
+
+### Fixed
+- **Garbled sound with 5.1 / 7.1, the Cinema preset, or a media player window:** The PC always encodes stereo, but told the TV whatever channel count was selected, so the TV played stereo audio as if it were 5.1 or 7.1. The Cinema preset and the automatic Cinema profile (which switches on when you pick a VLC, YouTube, Netflix or similar window) selected 5.1 by default. The PC now always reports stereo, the surround selector is removed, and the Cinema preset and profile use high-bitrate Hi-Fi stereo instead.
+- **HDR10 mode could show wrong colours:** Capture is 8-bit SDR, but HDR10 mode told the TV to decode the stream as BT.2020 / PQ. The PC now always sends and reports SDR, and the HDR selector is removed. Saved HDR10 and surround settings load as SDR stereo.
 
 ## [2.0.5] 2026-12-18
 

@@ -1,6 +1,7 @@
 import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, MessageChannelMain, nativeImage, powerMonitor, safeStorage, session as electronSession, shell, Tray } from "electron";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { CastSession } from "./castSession";
 import { ReceiverDiscovery } from "./discovery";
@@ -11,7 +12,7 @@ import { LanWebReceiverServer } from "./lanWebReceiverServer";
 import { MultiCastManager } from "./multiCastManager";
 import { listAudioAppTargets, probeNativeCaptureCapabilities } from "./nativeCaptureBackend";
 import { TrustStore } from "./trustStore";
-import { checkGitHubRelease, downloadReleaseAsset } from "./updater";
+import { checkGitHubRelease, downloadReleaseAsset, isTrustedUrl } from "./updater";
 import { VirtualDisplayManager } from "./virtualDisplay";
 import { sendWakeOnLan } from "./wakeOnLan";
 import { parseSmokeTarget } from "./smokeTest";
@@ -408,6 +409,14 @@ function registerIpc(): void {
     else if (process.platform === "darwin") await shell.openExternal("x-apple.systempreferences:com.apple.Displays-Settings.extension");
   });
   ipcMain.handle("system:checkForUpdates", async () => checkGitHubRelease(app.getVersion()));
+  ipcMain.handle("system:getHostInfo", async () => ({
+    appVersion: app.getVersion(),
+    platform: process.platform,
+    osRelease: os.release(),
+    arch: process.arch,
+    electron: process.versions.electron ?? "",
+    chrome: process.versions.chrome ?? "",
+  }));
   ipcMain.handle("system:installUpdate", async (_event, downloadUrl: unknown, assetName: unknown) => {
     if (typeof downloadUrl !== "string") throw new Error("Invalid update download URL.");
     const filePath = await downloadReleaseAsset(
@@ -434,7 +443,7 @@ function registerIpc(): void {
     return `Downloaded and launched ${path.basename(filePath)}.`;
   });
   ipcMain.handle("system:openExternal", async (_event, url: unknown) => {
-    if (typeof url === "string" && (url.startsWith("https://github.com/rauell1/LanCast/") || url.startsWith("https://rauell1.github.io/LanCast/"))) {
+    if (typeof url === "string" && (isTrustedUrl(url, "https://github.com", "/rauell1/LanCast/") || isTrustedUrl(url, "https://rauell1.github.io", "/LanCast/"))) {
       await shell.openExternal(url);
     }
   });

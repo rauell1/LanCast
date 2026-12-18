@@ -1,6 +1,7 @@
 package com.lancast.tv.ui
 
 import android.view.KeyEvent as AndroidKeyEvent
+import com.lancast.tv.decoder.VideoHealth
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -85,6 +86,7 @@ fun CastSurfaceScreen(
     muted: Boolean,
     paused: Boolean,
     syncOffsetMs: Int,
+    videoHealth: VideoHealth = VideoHealth.OK,
     onSurfaceChanged: (Surface?) -> Unit,
     onMute: () -> Unit,
     onAdjustSync: (Int) -> Unit,
@@ -233,6 +235,9 @@ fun CastSurfaceScreen(
                 }
             }
         }
+        if (!paused && (videoHealth == VideoHealth.NO_VIDEO_ARRIVING || videoHealth == VideoHealth.NOT_DECODING)) {
+            VideoProblemCard(videoHealth, codecLabel, modifier = Modifier.align(Alignment.Center))
+        }
         if (showOverlay.value) {
             // TV-safe overscan margins with polished dark-glass HUD panel
             Box(
@@ -323,5 +328,28 @@ fun CastSurfaceScreen(
                 }
             }
         }
+    }
+}
+
+/** Explains a black screen in plain words: the two cases the viewer can act on. */
+@Composable
+private fun VideoProblemCard(health: VideoHealth, codecLabel: String, modifier: Modifier = Modifier) {
+    val (title, advice) = when (health) {
+        VideoHealth.NO_VIDEO_ARRIVING -> "Connected, but no video is arriving from the PC" to
+            "Check that LanCast on the PC is casting and is version 2.0.5 or newer. If it is, choose TCP under Media transport on the PC."
+        else -> "Video is arriving, but this TV can't show it" to
+            "This TV is not decoding the $codecLabel stream. On the PC, choose H.264 as the video codec, or a lower resolution or bitrate."
+    }
+    Column(
+        modifier = modifier
+            .padding(horizontal = 80.dp)
+            .background(Color(0xEE0D101A), RoundedCornerShape(16.dp))
+            .border(1.dp, Color(0xFF5B4A2D), RoundedCornerShape(16.dp))
+            .padding(horizontal = 28.dp, vertical = 22.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(title, color = Color(0xFFFFD58A), fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+        Text(advice, color = Color(0xFFC0C3D4), fontSize = 16.sp)
     }
 }
