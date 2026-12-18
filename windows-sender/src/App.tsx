@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { matchAutoProfile } from "../shared/autoProfiles";
 import { describeHidEvent, type HidInputEvent } from "../shared/hidInput";
 import { parsePairingUri } from "../shared/qrPairing";
 import { formatElapsedDuration } from "./commandPaletteUtils";
-import { CommandPalette, type ExecutableCommand } from "./components/CommandPalette";
+import { CommandPalette } from "./components/CommandPalette";
 import { DeviceScanner, type LastTarget } from "./components/DeviceScanner";
 import { DrmTroubleshooter } from "./components/DrmTroubleshooter";
 import { LanToolsDrawer } from "./components/LanToolsDrawer";
@@ -11,6 +11,15 @@ import { SourcePicker } from "./components/SourcePicker";
 import { StreamSettingsPanel } from "./components/StreamSettings";
 import { TelemetryChart, type TelemetryPoint } from "./components/TelemetryChart";
 import { buildDiagnostics } from "./diagnostics";
+import { buildPaletteCommands } from "./app/paletteCommands";
+import {
+  initialStatus,
+  LAST_TARGET_STORAGE_KEY,
+  loadInitialMode,
+  loadLastTarget,
+  loadSavedSettings,
+  SETTINGS_STORAGE_KEY,
+} from "./app/settingsStorage";
 import { WebReceiverView } from "./components/WebReceiverView";
 import { AdaptiveBitrateController, computeSteppedQuality } from "./adaptiveBitrate";
 import { audioCodecLabel, codecLabel } from "./codecs";
@@ -20,156 +29,23 @@ import {
   TEST_PATTERN_SOURCE_ID,
   type AdbDevice,
   type AppPrefs,
-  type AudioChannels,
-  type AudioRoutingMode,
-  type CaptureEngine,
   CaptureResolution,
   CaptureSource,
   CastStatus,
   type ClipboardHistoryEntry,
-  type HdrMode,
   type HostInfo,
   type LanWebReceiverState,
   type NativeCaptureCapabilities,
   ReceiverDevice,
   RemoteAction,
   StreamSettings,
-  type TransportMode,
   TrayCommand,
   TrustedReceiver,
   UpdateCheckResult,
   UpdateProgress,
 } from "./types";
 
-const SETTINGS_STORAGE_KEY = "lancast.settings.v1";
-const LAST_TARGET_STORAGE_KEY = "lancast.lastTarget.v1";
-const VALID_RESOLUTIONS: readonly CaptureResolution[] = [540, 720, 1080, 1440, 2160];
-
-const initialSettings: StreamSettings = {
-  resolution: 1080,
-  fps: 60,
-  bitrateMbps: 14,
-  lowLatency: true,
-  systemAudio: true,
-  audioRouting: "system",
-  audioChannels: 2,
-  adaptive: true,
-  codec: "auto",
-  audioCodec: "auto",
-  hdrMode: "sdr",
-  transport: "auto",
-  captureEngine: "auto",
-  allow4k: false,
-  autoStart: true,
-  allowRemoteMute: true,
-  allowRemoteInput: false,
-  autoWakeTv: true,
-  autoSwitchProfiles: true,
-};
-
-const initialStatus: CastStatus = {
-  connected: false,
-  paired: false,
-  message: "Find a TV to get started",
-  latencyMs: null,
-  backPressure: false,
-  socketBufferedBytes: 0,
-  reconnecting: false,
-  epoch: 0,
-  receiverId: null,
-  receiverName: null,
-  trusted: false,
-  codecs: [],
-  audioCodecs: [],
-  activeTransport: "tcp",
-  fecRecovered: 0,
-  connectedReceivers: [],
-};
-
-
 const REMOTE_BITRATE_STEP_MBPS = 2;
-
-function loadInitialMode(): "sender" | "receiver" {
-  try {
-    const params = new URLSearchParams(window.location.search);
-    return params.get("mode") === "receiver" ? "receiver" : "sender";
-  } catch {
-    return "sender";
-  }
-}
-
-function loadSavedSettings(): StreamSettings {
-  try {
-    const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
-    if (!raw) return initialSettings;
-    const parsed = JSON.parse(raw) as Partial<StreamSettings>;
-    const allow4k = typeof parsed.allow4k === "boolean" ? parsed.allow4k : false;
-    const rawRes = VALID_RESOLUTIONS.includes(parsed.resolution as CaptureResolution)
-      ? (parsed.resolution as CaptureResolution)
-      : initialSettings.resolution;
-    const resolution: CaptureResolution = rawRes === 2160 && !allow4k ? 1080 : rawRes;
-    const fps = parsed.fps === 120 ? 120 : parsed.fps === 60 ? 60 : parsed.fps === 30 ? 30 : initialSettings.fps;
-    const bitrateMbps = typeof parsed.bitrateMbps === "number" && Number.isFinite(parsed.bitrateMbps)
-      ? Math.min(100, Math.max(2, Math.round(parsed.bitrateMbps)))
-      : initialSettings.bitrateMbps;
-    const codec = parsed.codec === "av1" || parsed.codec === "h264" || parsed.codec === "h265" || parsed.codec === "auto" ? parsed.codec : "auto";
-    const audioCodec =
-      parsed.audioCodec === "opus" ||
-      parsed.audioCodec === "opus_510" ||
-      parsed.audioCodec === "pcm_s24le" ||
-      parsed.audioCodec === "pcm_s16le" ||
-      parsed.audioCodec === "auto"
-        ? parsed.audioCodec
-        : "auto";
-    const transport: TransportMode = parsed.transport === "udp-fec" || parsed.transport === "tcp" || parsed.transport === "auto" ? parsed.transport : "auto";
-    // HDR10 and surround are not built yet (8-bit SDR capture, stereo encoding), so saved choices load as SDR stereo.
-    const hdrMode: HdrMode = "sdr";
-    const audioChannels: AudioChannels = 2;
-    const systemAudio = typeof parsed.systemAudio === "boolean" ? parsed.systemAudio : initialSettings.systemAudio;
-    // Per-app audio and a native DXGI capture engine are not implemented yet, so older saved
-    // "app-only" and "dxgi-native" choices fall back to what LanCast really does.
-    const audioRouting: AudioRoutingMode =
-      parsed.audioRouting === "system" || parsed.audioRouting === "off"
-        ? parsed.audioRouting
-        : systemAudio ? "system" : "off";
-    const captureEngine: CaptureEngine = parsed.captureEngine === "webcodecs" ? "webcodecs" : "auto";
-    return {
-      resolution,
-      fps,
-      bitrateMbps,
-      lowLatency: typeof parsed.lowLatency === "boolean" ? parsed.lowLatency : initialSettings.lowLatency,
-      systemAudio: audioRouting !== "off",
-      audioRouting,
-      audioChannels,
-      adaptive: typeof parsed.adaptive === "boolean" ? parsed.adaptive : initialSettings.adaptive,
-      codec,
-      audioCodec,
-      hdrMode,
-      transport,
-      captureEngine,
-      allow4k,
-      autoStart: typeof parsed.autoStart === "boolean" ? parsed.autoStart : initialSettings.autoStart,
-      allowRemoteMute: typeof parsed.allowRemoteMute === "boolean" ? parsed.allowRemoteMute : true,
-      allowRemoteInput: typeof parsed.allowRemoteInput === "boolean" ? parsed.allowRemoteInput : false,
-      autoWakeTv: typeof parsed.autoWakeTv === "boolean" ? parsed.autoWakeTv : true,
-      autoSwitchProfiles: typeof parsed.autoSwitchProfiles === "boolean" ? parsed.autoSwitchProfiles : true,
-    };
-  } catch {
-    return initialSettings;
-  }
-}
-
-function loadLastTarget(): LastTarget | null {
-  try {
-    const raw = window.localStorage.getItem(LAST_TARGET_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<LastTarget>;
-    if (typeof parsed.host === "string" && parsed.host && typeof parsed.port === "number" && typeof parsed.name === "string") {
-      return { host: parsed.host, port: parsed.port, name: parsed.name };
-    }
-  } catch { /* Ignore corrupt storage */ }
-  return null;
-}
 
 export default function App() {
   const [appMode, setAppMode] = useState<"sender" | "receiver">(loadInitialMode);
@@ -1100,165 +976,37 @@ export default function App() {
     return () => window.removeEventListener("keydown", onGlobalKey);
   }, [togglePause, toggleCastMute, requestKeyframe]);
 
-  const paletteCommands: ExecutableCommand[] = useMemo(
-    () => [
-      {
-        id: "scan-lan",
-        label: "Scan local network for TVs",
-        category: "Connection",
-        keywords: "discover mdns wifi receivers",
-        run: () => void scanLanNow(),
-      },
-      {
-        id: "toggle-cast",
-        label: casting ? "Stop casting" : "Start casting",
-        category: "Stream",
-        keywords: "play stop broadcast stream",
-        disabled: !casting && (!status.paired || !selectedSourceId || !captureReady),
-        detail: !casting && !status.paired ? "Connect a TV first" : undefined,
-        run: () => void (casting ? stopCasting() : beginCasting()),
-      },
-      {
-        id: "toggle-pause",
-        label: paused ? "Resume stream (disable Privacy Shield)" : "Pause stream (Privacy Shield)",
-        category: "Stream",
-        keywords: "privacy shield hide screen pause resume",
-        shortcut: "Ctrl+Shift+P",
-        disabled: !casting,
-        run: togglePause,
-      },
-      {
-        id: "toggle-mute",
-        label: settings.audioRouting === "off" ? "Unmute cast audio" : "Mute cast audio",
-        category: "Stream",
-        keywords: "audio sound silence speakers",
-        shortcut: "M",
-        run: toggleCastMute,
-      },
-      {
-        id: "force-keyframe",
-        label: "Send IDR keyframe (refresh picture)",
-        category: "Stream",
-        keywords: "idr video glitch refresh decode",
-        shortcut: "K",
-        disabled: !casting,
-        run: requestKeyframe,
-      },
-      {
-        id: "preset-smooth",
-        label: "Apply Smooth (Default) preset",
-        category: "Quality",
-        keywords: "1080p 60fps adaptive balanced",
-        run: () => onSettingsChange({ ...settingsRef.current, resolution: 1080, fps: 60, bitrateMbps: 14, lowLatency: false, adaptive: true, codec: "auto", audioCodec: "opus", hdrMode: "sdr", transport: "auto" }),
-      },
-      {
-        id: "preset-lowlat",
-        label: "Apply Low latency gaming preset",
-        category: "Quality",
-        keywords: "gaming fast udp fec 60fps",
-        run: () => onSettingsChange({ ...settingsRef.current, resolution: 1080, fps: 60, bitrateMbps: 16, lowLatency: true, adaptive: true, codec: "auto", audioCodec: "opus", transport: "udp-fec" }),
-      },
-      {
-        id: "preset-hdr",
-        label: "Apply Cinema preset (high bitrate, Hi-Fi audio)",
-        category: "Quality",
-        keywords: "cinema movie film video quality",
-        run: () => onSettingsChange({ ...settingsRef.current, resolution: 1080, fps: 60, bitrateMbps: 28, lowLatency: false, adaptive: true, codec: "auto", audioCodec: "opus_510", hdrMode: "sdr", audioChannels: 2 }),
-      },
-      {
-        id: "network-test",
-        label: "Run network latency test",
-        category: "Quality",
-        keywords: "ping speed wifi diagnostics benchmark",
-        disabled: !status.paired || testingNetwork,
-        run: () => void runNetworkTest(),
-      },
-      {
-        id: "switch-receiver",
-        label: appMode === "receiver" ? "Switch to Sender workspace" : "Open Zero-Install Web Receiver",
-        category: "Navigation",
-        keywords: "tv browser qr receiver mode",
-        run: () => {
-          setAppMode(appMode === "receiver" ? "sender" : "receiver");
-          setShowDrmHelp(false);
-          setShowLanTools(false);
-        },
-      },
-      {
-        id: "toggle-lan-tools",
-        label: showLanTools ? "Close Phone Remote, Clipboard & Media Drop" : "Open Phone Remote, Clipboard & Media Drop",
-        category: "Navigation",
-        keywords: "phone remote qr clipboard drop apk lan server",
-        run: () => {
-          setAppMode("sender");
-          setShowDrmHelp(false);
-          setShowLanTools((open) => !open);
-        },
-      },
-      {
-        id: "toggle-lan-server",
-        label: lanServer?.running ? "Stop LAN Web Receiver server" : "Start LAN Web Receiver server",
-        category: "Connection",
-        keywords: "http server port 8991 phone remote qr",
-        run: () => void handleToggleLanServer(!(lanServer?.running ?? false)),
-      },
-      {
-        id: "toggle-drm",
-        label: showDrmHelp ? "Close Help & DRM drawer" : "Open Help & DRM troubleshooting",
-        category: "Navigation",
-        keywords: "black screen netflix hdcp drm help",
-        run: () => {
-          setAppMode("sender");
-          setShowLanTools(false);
-          setShowDrmHelp((open) => !open);
-        },
-      },
-      {
-        id: "export-perf",
-        label: "Export performance telemetry log (JSON)",
-        category: "Quality",
-        keywords: "json download stats diagnostics",
-        disabled: telemetry.length === 0,
-        run: exportPerfLog,
-      },
-      {
-        id: "copy-diagnostics",
-        label: "Copy diagnostics for a bug report",
-        category: "Quality",
-        keywords: "support bug report help debug black screen",
-        run: () => void copyDiagnostics(),
-      },
-      {
-        id: "disconnect",
-        label: "Disconnect from TV",
-        category: "Connection",
-        keywords: "close session disconnect stop",
-        disabled: !status.connected && !status.reconnecting,
-        run: () => void stopCasting(),
-      },
-    ],
-    [
-      appMode,
-      beginCasting,
-      captureReady,
-      casting,
-      lanServer?.running,
-      paused,
-      requestKeyframe,
-      selectedSourceId,
-      settings.audioRouting,
-      showDrmHelp,
-      showLanTools,
-      status.connected,
-      status.paired,
-      status.reconnecting,
-      telemetry.length,
-      testingNetwork,
-      toggleCastMute,
-      togglePause,
-      stopCasting,
-    ],
-  );
+  // Built on every render: memoising it on a partial dependency list left the actions holding
+  // stale state (Copy diagnostics reported old telemetry once the 120-point buffer was full).
+  const paletteCommands = buildPaletteCommands({
+    appMode,
+    beginCasting,
+    captureReady,
+    casting,
+    copyDiagnostics,
+    exportPerfLog,
+    handleToggleLanServer,
+    lanServer,
+    onSettingsChange,
+    paused,
+    requestKeyframe,
+    runNetworkTest,
+    scanLanNow,
+    selectedSourceId,
+    setAppMode,
+    setShowDrmHelp,
+    setShowLanTools,
+    settings,
+    settingsRef,
+    showDrmHelp,
+    showLanTools,
+    status,
+    stopCasting,
+    telemetry,
+    testingNetwork,
+    toggleCastMute,
+    togglePause,
+  });
 
   useEffect(() => {
     if (!showMoreMenu) return;
