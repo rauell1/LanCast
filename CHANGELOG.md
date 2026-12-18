@@ -2,12 +2,24 @@
 
 All notable changes to LanCast are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
-## [2.0.4]
+## [Unreleased]
+
+### Changed
+- **Release notes and the app now match what LanCast really does.** The 2.0.0 notes described some features as shipped that only have their groundwork in place. They are now listed under **Not finished yet** in `README.md` and tracked in the new `ROADMAP.md`:
+  - **Remote input from the TV** is a preview: the PC shows the events but does not act on them. The setting is now called **Remote input preview (from TV)**.
+  - **Extend TV as 2nd wireless monitor** is removed from the source picker and the command palette, because no virtual monitor was created.
+  - **Selected app only** audio and the per-app source list are removed. Audio always comes from the whole system, and the app now says that notifications go to the TV too. A saved `app-only` choice now loads as system audio.
+  - **Capture engine** (Auto / DXGI Native / WebCodecs) is removed from the settings. A saved `dxgi-native` choice now loads as `auto`.
+  - **Multi-TV** is no longer called "synced", because each TV keeps its own playback clock.
+  - The **Capture & drivers** card reports the capture path LanCast uses, and marks the IDD and ViGEmBus drivers as detected but not used yet (`nativeCaptureBackend.ts`).
+- Moved the 1.3 performance brief to `archive/LANCAST_NEXT_PROMPT.md`.
+
+## [2.0.4] 2026-12-17
 
 ### Fixed
 - **Still a black TV screen on Auto transport with some TVs:** The PC's switch from UDP to TCP never fired with a TV running LanCast TV 2.0.1, which reports neither decoded nor assembled UDP frames. Even with newer TVs, one keyframe getting through every few seconds reset the timer and kept a mostly black stream on UDP. The PC now compares, every three seconds, the video frames it sent over UDP with the frames the TV actually used (decoded frames where the TV reports them, otherwise frames that arrived minus frames discarded while waiting for a keyframe). Below a quarter, media moves to TCP. This works with every LanCast TV version, so updating only the PC app is enough (`castSession.ts`).
 
-## [2.0.3]
+## [2.0.3] 2026-12-17
 
 ### Fixed
 - **Blank TV screen in packaged Electron builds (`file://` video worker):** Bundled `videoWorker.ts` via Vite `?worker&inline` (self-contained `Blob` URL instead of an external `file://` module worker that Chromium blocks in packaged `.exe`/`.dmg`/`.AppImage` builds) and added a `ping`/`ready` handshake with `onerror` fallback to the main-thread `direct` GPU pipeline before transferring `processor.readable`.
@@ -21,7 +33,11 @@ All notable changes to LanCast are listed here. Versions follow [Semantic Versio
   - The PC moves media to TCP within about three seconds whenever the TV is not decoding new frames, and a paused stream no longer triggers that check (`castSession.ts`).
 - **Keyframe requests in the worker encoder:** A dropped keyframe now asks the off-thread video worker for a new one, not only the main-thread encoder (`encoder.ts`).
 
-## [2.0.0] — 2026-12-17
+## [2.0.1] 2026-12-17
+
+Re-tag of 2.0.0 for the release workflow. No code changes.
+
+## [2.0.0] 2026-12-17
 
 ### Added — Protocol v3 & Major Capabilities
 - **1-Click TV Connection Flow:** Streamlined `DeviceScanner` so every discovered TV connects directly with one click, opens a clean inline auto-submitting 4-digit PIN prompt only when unpaired, and tucks IP, QR, and USB fallback methods into a quiet bottom bar.

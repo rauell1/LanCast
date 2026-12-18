@@ -15,12 +15,25 @@ LanCast is an open source, local network screen and audio casting suite. It has 
 
 - **Encrypted casting (Protocol v2 & v3).** Pairing uses SPAKE2 (RFC 9382) with the TV's PIN or QR code, and every packet after that is sealed with AES-256-GCM. Someone else on the Wi-Fi cannot watch the stream or guess the PIN offline.
 - **UDP + XOR-FEC low-latency transport.** Dual-plane transport pairs a reliable TCP control channel (`8989`) with an encrypted UDP media channel (`8990`) featuring XOR Forward Error Correction and NACK recovery to prevent Wi-Fi head-of-line stalls.
-- **10-bit HDR10, AV1 / H.265 / H.264 & 5.1 / 7.1 Surround.** Hardware-accelerated AV1, HEVC Main10 HDR10, and H.264 up to 4K 120 FPS alongside Opus up to 510 kbps, lossless 24-bit PCM, and 5.1 / 7.1 surround sound with per-app audio routing.
-- **Two-way HID & Virtual Wireless Display.** Control the PC from the receiver with encrypted remote mouse and keyboard events, or extend the desktop to your TV as a virtual wireless monitor.
-- **Multi-TV Sync & Zero-Install Web Receiver.** Broadcast one encoded stream to multiple TVs in sync, or open LanCast's built-in LAN Web Receiver directly in any smart TV, tablet, or laptop browser.
+- **10-bit HDR10, AV1 / H.265 / H.264 & 5.1 / 7.1 Surround.** Hardware-accelerated AV1, HEVC Main10 HDR10, and H.264 up to 4K 120 FPS alongside Opus up to 510 kbps, lossless 24-bit PCM, and 5.1 / 7.1 surround sound. Audio is captured from the whole system; per-app audio is [planned](ROADMAP.md).
+- **Multi-TV & Zero-Install Web Receiver.** Send one encoded stream to several TVs at once (each TV plays it independently, so they can drift slightly apart), or open LanCast's built-in LAN Web Receiver directly in any smart TV, tablet, or laptop browser.
 - **QR Pairing, Remembered TVs & WoL / HDMI-CEC.** Pair via 4-digit PIN or QR code, reconnect automatically to trusted TVs, and wake sleeping TVs via Wake-on-LAN and HDMI-CEC active source switching.
 - **Studio Sender Dashboard & Command Palette (`Ctrl+K`).** Three-column studio workspace with live output preview monitor, hover-scrubbing bitrate/latency telemetry, per-TV profiles, and keyboard-first shortcuts (`Ctrl+K`, `Ctrl+Shift+P`, `M`, `K`).
 - **Wi-Fi, Ethernet, USB/ADB & Built-in Updates.** Automatic mDNS/UDP discovery, manual IP entry, USB/ADB port forwarding and APK sideloading, and in-app GitHub Releases updates on desktop and Android TV.
+
+### Not finished yet
+
+<div align="justify">
+
+Some 2.0 release notes described these as shipped, but they are not working yet. The groundwork is in the code, and [ROADMAP.md](ROADMAP.md) tracks the rest.
+
+</div>
+
+- **Remote input from the TV (mouse, keyboard, gamepad).** The TV sends encrypted `HID_INPUT` events and the sender decodes and lists them as a preview, but it does not move the mouse, type or create a virtual gamepad on the PC.
+- **Extend the desktop to the TV (virtual display).** The sender can detect an installed Windows IDD virtual display driver but does not create or capture a virtual monitor. Cast a display or window instead.
+- **Per-app audio.** Only whole-system audio is captured, so notifications and other sounds go to the TV too.
+- **Native DXGI capture engine.** Capture always uses Electron desktop capture with WebCodecs encoding.
+- **Clock-synchronised Multi-TV playback.** Multi-TV sends the same stream to every TV, but each TV keeps its own playback clock.
 
 ## Download
 
@@ -35,7 +48,7 @@ Get the latest build from [GitHub Releases](https://github.com/rauell1/LanCast/r
 ## Project layout
 
 - `android-tv-receiver/`: the Android TV app (API 22 and newer). Jetpack Compose 10-foot UI with D-pad navigation, NSD/UDP discovery, TCP + UDP/XOR-FEC receiver, SPAKE2 pairing and AES-GCM decryption, hardware AV1/H.265/H.264 + HDR10 decoding to a `SurfaceView`, Opus/PCM/Surround playback through `AudioTrack`, HDMI-CEC wake, and a GitHub Releases updater.
-- `windows-sender/`: the desktop sender and built-in Web Receiver. Locked down Electron IPC + browser studio fallback, React 19 + TypeScript studio dashboard, screen/window/virtual display selection, WebCodecs AV1/H.265/H.264 encoding with adaptive bitrate, per-app loopback audio, multi-TV sync manager, two-way HID injector, Wake-on-LAN, and optional ADB forwarding and sideloading.
+- `windows-sender/`: the desktop sender and built-in Web Receiver. Locked down Electron IPC + browser studio fallback, React 19 + TypeScript studio dashboard, screen/window selection, WebCodecs AV1/H.265/H.264 encoding with adaptive bitrate, system loopback audio, multi-TV fan-out, Wake-on-LAN, and optional ADB forwarding and sideloading.
 - `protocol/`: shared cross platform test vectors that both apps check in their test suites.
 - `.github/workflows/`: Android and Windows build workflows and a tag driven release workflow.
 - [`PROTOCOL.md`](PROTOCOL.md): the Protocol v2/v3 wire format, UDP/FEC media plane, HID input, handshake, encryption and limitations.

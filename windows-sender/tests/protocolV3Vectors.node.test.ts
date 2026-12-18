@@ -159,16 +159,17 @@ test("matchAutoProfile classifies Gaming, Cinema HDR10/5.1, and Office/Virtual D
   assert.equal(office?.patch.fps, 30);
 });
 
-test("probeNativeCaptureCapabilities returns OS-appropriate video/audio/gamepad backends", async () => {
-  const mac = await probeNativeCaptureCapabilities("darwin");
-  assert.equal(mac.videoBackend, "ScreenCaptureKit");
-  assert.equal(mac.perAppAudioSupported, true);
+test("probeNativeCaptureCapabilities reports only the backends LanCast really uses", async () => {
+  for (const platform of ["darwin", "linux"] as const) {
+    const caps = await probeNativeCaptureCapabilities(platform);
+    assert.equal(caps.videoBackend, "Electron desktop capture + WebCodecs");
+    assert.equal(caps.audioBackend, "System audio loopback (all apps)");
+    assert.equal(caps.perAppAudioSupported, false);
+    assert.equal(caps.virtualDisplayDriver.installed, false);
+    assert.equal(caps.gamepadBackend.installed, false);
+  }
 
-  const linux = await probeNativeCaptureCapabilities("linux");
-  assert.equal(linux.videoBackend, "PipeWire / XDG Portal");
-  assert.equal(linux.gamepadBackend.driverName, "uinput Virtual Gamepad");
-
-  assert.ok(listAudioAppTargets().length >= 4);
+  assert.deepEqual(listAudioAppTargets().map((target) => target.id), ["system"]);
 });
 
 test("UDP + XOR-FEC encrypted soak test survives jitter, single-shard loss, and NACK burst recovery", () => {

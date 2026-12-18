@@ -1,11 +1,9 @@
 import { useState } from "react";
 import type {
   AppPrefs,
-  AudioAppTarget,
   AudioChannels,
   AudioCodecName,
   AudioCodecPreference,
-  CaptureEngine,
   CaptureFps,
   CodecPreference,
   HdrMode,
@@ -26,7 +24,6 @@ interface Props {
   appPrefs?: AppPrefs;
   onAppPrefsChange?: (patch: Partial<AppPrefs>) => void;
   nativeCapabilities?: NativeCaptureCapabilities | null;
-  audioApps?: AudioAppTarget[];
   activeAutoProfile?: string | null;
 }
 
@@ -69,12 +66,6 @@ const channelLayouts: Array<{ value: AudioChannels; label: string }> = [
   { value: 8, label: "7.1 Surround" },
 ];
 
-const captureEngines: Array<{ value: CaptureEngine; label: string }> = [
-  { value: "auto", label: "Auto" },
-  { value: "dxgi-native", label: "DXGI Native" },
-  { value: "webcodecs", label: "WebCodecs" },
-];
-
 const baseResolutions: Array<{ value: StreamSettings["resolution"]; label: string; detail: string }> = [
   { value: 1440, label: "1440p", detail: "5 GHz / AV1" },
   { value: 1080, label: "1080p", detail: "Recommended HD" },
@@ -95,12 +86,10 @@ export function StreamSettingsPanel({
   appPrefs,
   onAppPrefsChange,
   nativeCapabilities = null,
-  audioApps = [],
   activeAutoProfile = null,
 }: Props) {
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [advancedTab, setAdvancedTab] = useState<"video" | "audio" | "system">("video");
-  const [selectedAudioApp, setSelectedAudioApp] = useState("system");
   const set = (change: Partial<StreamSettings>) => onChange({ ...settings, ...change });
   const codecNames = receiverCodecs.map((codec) => codec === "av1" ? "AV1" : codec === "h265" ? "H.265" : "H.264").join(", ");
   const isPresetActive = (patch: Partial<StreamSettings>) =>
@@ -122,7 +111,6 @@ export function StreamSettingsPanel({
   const activeTransport = settings.transport ?? "auto";
   const activeHdr = settings.hdrMode ?? "sdr";
   const activeChannels = settings.audioChannels ?? 2;
-  const activeCapture = settings.captureEngine ?? "auto";
 
   const summaryBits = [
     settings.resolution === 2160 ? "4K" : `${settings.resolution}p`,
@@ -246,17 +234,6 @@ export function StreamSettingsPanel({
               </div>
 
               <div className="setting-block">
-                <div className="subheading"><span>Capture engine</span><span className="muted-meta">Zero-copy NVENC / AMF / QSV</span></div>
-                <div className="segmented-control" role="group" aria-label="Capture engine">
-                  {captureEngines.map((item) => (
-                    <button key={item.value} className={activeCapture === item.value ? "active" : ""} onClick={() => set({ captureEngine: item.value })}>
-                      {item.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="setting-block">
                 <div className="subheading"><span>Resolution</span><span className="muted-meta">{casting ? "Applies live" : "Max output"}</span></div>
                 <div className="choice-grid resolution-grid">
                   {resolutions.map((item) => (
@@ -324,28 +301,6 @@ export function StreamSettingsPanel({
                 </div>
               </div>
 
-              {audioApps.length > 0 && (
-                <div className="setting-block">
-                  <div className="subheading">
-                    <span>Per-app loopback source</span>
-                    <span className="muted-meta">{nativeCapabilities?.audioBackend ?? "WASAPI Process Loopback"}</span>
-                  </div>
-                  <select
-                    className="native-select"
-                    value={selectedAudioApp}
-                    onChange={(e) => {
-                      setSelectedAudioApp(e.target.value);
-                      set({ audioRouting: e.target.value === "system" ? "system" : "app-only", systemAudio: true });
-                    }}
-                    aria-label="Per-app audio loopback target"
-                  >
-                    {audioApps.map((appItem) => (
-                      <option key={appItem.id} value={appItem.id}>{appItem.name}</option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
               <label className="toggle-row compact-toggle">
                 <div className="toggle-copy">
                   <strong>TV remote mute control</strong>
@@ -360,15 +315,15 @@ export function StreamSettingsPanel({
             <div className="advanced-pane">
               <label className="toggle-row compact-toggle" style={{ marginTop: 10 }}>
                 <div className="toggle-copy">
-                  <strong>Two-way TV Gamepad / KB / Mouse</strong>
-                  <span>Forward Bluetooth controllers &amp; keyboard from your TV back to this PC</span>
+                  <strong>Remote input preview (from TV)</strong>
+                  <span>Shows gamepad, keyboard and mouse events sent by the TV. Preview only: they do not control this PC yet.</span>
                 </div>
                 <span className="switch">
                   <input
                     type="checkbox"
                     checked={settings.allowRemoteInput ?? false}
                     onChange={(event) => set({ allowRemoteInput: event.target.checked })}
-                    aria-label="Two-way TV Gamepad, Keyboard, and Mouse input"
+                    aria-label="Remote input preview from TV"
                   />
                   <span className="switch-track" />
                 </span>
@@ -411,7 +366,7 @@ export function StreamSettingsPanel({
               {nativeCapabilities && (
                 <div className="native-cap-card" aria-label="Native OS capture and driver status">
                   <div className="subheading" style={{ marginBottom: 6 }}>
-                    <span>Native OS backends &amp; drivers</span>
+                    <span>Capture &amp; drivers</span>
                     <span className="muted-meta mono-num">{nativeCapabilities.platform}</span>
                   </div>
                   <div className="stat-row">
@@ -423,12 +378,12 @@ export function StreamSettingsPanel({
                     <strong>{nativeCapabilities.audioBackend}</strong>
                   </div>
                   <div className="stat-row">
-                    <span>Virtual display IDD</span>
-                    <strong>{nativeCapabilities.virtualDisplayDriver.installed ? nativeCapabilities.virtualDisplayDriver.driverName : "Setup needed"}</strong>
+                    <span>Extend desktop (planned)</span>
+                    <strong>{nativeCapabilities.virtualDisplayDriver.driverName}</strong>
                   </div>
                   <div className="stat-row">
-                    <span>Gamepad passthrough</span>
-                    <strong>{nativeCapabilities.gamepadBackend.installed ? nativeCapabilities.gamepadBackend.driverName : "Setup needed"}</strong>
+                    <span>Remote input to PC (planned)</span>
+                    <strong>{nativeCapabilities.gamepadBackend.driverName}</strong>
                   </div>
                   <p className="muted-meta" style={{ margin: "6px 0 0" }}>
                     {nativeCapabilities.gamepadBackend.setupHint}
