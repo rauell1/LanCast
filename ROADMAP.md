@@ -45,8 +45,7 @@ The 2.0.2 to 2.0.4 releases all fixed black-screen bugs, and tests did not catch
 
 </div>
 
-- **Android instrumented and JVM tests** for `VideoFramePacer`, `UdpMediaReceiver` NACK and FEC recovery, and audio clock drift correction.
-- **One-click "Copy diagnostics"** in the sender, built on the existing performance log export.
+- **Android instrumented tests** on an emulator, and JVM tests for audio clock drift correction. `VideoFramePacer` and UDP FEC repair have JVM tests since #9.
 
 ## Security
 

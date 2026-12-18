@@ -279,6 +279,8 @@ export interface LanCastApi {
     onPowerState(callback: (onBattery: boolean) => void): () => void;
     getPowerState(): Promise<boolean>;
     getAppPrefs(): Promise<AppPrefs>;
+    /** Version and OS details for diagnostics. Desktop app only. */
+    getHostInfo?(): Promise<HostInfo>;
     setAppPrefs(prefs: Partial<AppPrefs>): Promise<AppPrefs>;
     openExternal(url: string): Promise<void>;
   };
@@ -286,6 +288,15 @@ export interface LanCastApi {
   smoke?: {
     getTarget(): Promise<SmokeTarget | null>;
   };
+}
+
+export interface HostInfo {
+  appVersion: string;
+  platform: string;
+  osRelease: string;
+  arch: string;
+  electron: string;
+  chrome: string;
 }
 
 export interface SmokeTarget {

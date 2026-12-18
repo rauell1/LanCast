@@ -1,6 +1,7 @@
 import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, MessageChannelMain, nativeImage, powerMonitor, safeStorage, session as electronSession, shell, Tray } from "electron";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { CastSession } from "./castSession";
 import { ReceiverDiscovery } from "./discovery";
@@ -408,6 +409,14 @@ function registerIpc(): void {
     else if (process.platform === "darwin") await shell.openExternal("x-apple.systempreferences:com.apple.Displays-Settings.extension");
   });
   ipcMain.handle("system:checkForUpdates", async () => checkGitHubRelease(app.getVersion()));
+  ipcMain.handle("system:getHostInfo", async () => ({
+    appVersion: app.getVersion(),
+    platform: process.platform,
+    osRelease: os.release(),
+    arch: process.arch,
+    electron: process.versions.electron ?? "",
+    chrome: process.versions.chrome ?? "",
+  }));
   ipcMain.handle("system:installUpdate", async (_event, downloadUrl: unknown, assetName: unknown) => {
     if (typeof downloadUrl !== "string") throw new Error("Invalid update download URL.");
     const filePath = await downloadReleaseAsset(
