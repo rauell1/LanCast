@@ -1,143 +1,28 @@
 import { FLAG_KEY_FRAME, MESSAGE } from "../shared/protocol";
 import { extractAnnexBParameterSets, normalizeEncodedChunk, toUint8Array } from "./bitstream";
-import { audioCodecCandidates, codecCandidates, codecString, codecStrings } from "./codecs";
+import { audioCodecCandidates, codecString } from "./codecs";
 import { calculateEncoderDimensions } from "./encoderDimensions";
 import { FramePacer } from "./framePacer";
 import { createTestPatternStream, type TestPatternHandle } from "./testPattern";
 import { TEST_PATTERN_SOURCE_ID, type AudioCodecName, type StreamSettings, type VideoCodecName } from "./types";
 import VideoEncoderWorker from "./videoWorker?worker&inline";
-
-interface EncodedChunkLike {
-  readonly type: "key" | "delta";
-  readonly timestamp: number;
-  readonly byteLength: number;
-  copyTo(destination: BufferSource): void;
-}
-interface EncoderConfigLike {
-  codec: string;
-  width: number;
-  height: number;
-  bitrate: number;
-  framerate: number;
-  latencyMode: "realtime" | "quality";
-  bitrateMode?: "constant" | "variable";
-  hardwareAcceleration: "prefer-hardware" | "prefer-software";
-  avc?: { format: "annexb" };
-  hevc?: { format: "annexb" };
-}
-interface EncoderLike {
-  readonly state: "unconfigured" | "configured" | "closed";
-  readonly encodeQueueSize?: number;
-  configure(config: EncoderConfigLike): void;
-  encode(frame: FrameLike, options?: { keyFrame?: boolean }): void;
-  close(): void;
-}
-interface FrameLike {
-  readonly displayWidth?: number;
-  readonly displayHeight?: number;
-  readonly codedWidth?: number;
-  readonly codedHeight?: number;
-  close(): void;
-}
-interface FrameConstructorLike {
-  new(source: CanvasImageSource | FrameLike, init: { timestamp: number }): FrameLike;
-}
-interface EncoderConstructorLike {
-  new(init: {
-    output: (chunk: EncodedChunkLike, metadata?: { decoderConfig?: { description?: BufferSource } }) => void;
-    error: (error: DOMException) => void;
-  }): EncoderLike;
-  isConfigSupported(config: EncoderConfigLike): Promise<{ supported: boolean }>;
-}
-interface TrackProcessorLike {
-  readonly readable: ReadableStream<FrameLike>;
-}
-interface TrackProcessorConstructorLike {
-  new(init: { track: MediaStreamTrack }): TrackProcessorLike;
-}
-
-interface AudioChunkLike {
-  readonly timestamp: number;
-  readonly byteLength: number;
-  copyTo(destination: BufferSource): void;
-}
-interface AudioEncoderConfigLike {
-  codec: string;
-  sampleRate: number;
-  numberOfChannels: number;
-  bitrate: number;
-  opus?: { frameDuration?: number; signal?: "auto" | "music" | "voice" };
-}
-interface AudioDataInitLike {
-  format: "f32-planar";
-  sampleRate: number;
-  numberOfFrames: number;
-  numberOfChannels: number;
-  timestamp: number;
-  data: Float32Array;
-}
-interface AudioDataLike { close(): void }
-interface AudioDataConstructorLike {
-  new(init: AudioDataInitLike): AudioDataLike;
-}
-interface AudioEncoderLike {
-  readonly state: "unconfigured" | "configured" | "closed";
-  readonly encodeQueueSize?: number;
-  configure(config: AudioEncoderConfigLike): void;
-  encode(data: AudioDataLike): void;
-  close(): void;
-}
-interface AudioEncoderConstructorLike {
-  new(init: { output: (chunk: AudioChunkLike) => void; error: (error: DOMException) => void }): AudioEncoderLike;
-  isConfigSupported(config: AudioEncoderConfigLike): Promise<{ supported: boolean }>;
-}
+import { AUDIO_CHANNELS, AUDIO_SAMPLE_RATE, PCM_WORKLET_SOURCE, planarFloatToPcm16, planarFloatToPcm24 } from "./capture/audioPcm";
+import { selectVideoEncoderConfig } from "./capture/encoderSelection";
+import type {
+  EncoderConfigLike,
+  EncoderLike,
+  FrameLike,
+  FrameConstructorLike,
+  EncoderConstructorLike,
+  TrackProcessorConstructorLike,
+  AudioEncoderConfigLike,
+  AudioDataConstructorLike,
+  AudioEncoderLike,
+  AudioEncoderConstructorLike,
+} from "./capture/webcodecsTypes";
 
 const MAX_ENCODER_QUEUE = 3;
-const AUDIO_SAMPLE_RATE = 48_000;
-const AUDIO_CHANNELS = 2;
-const OPUS_FRAME_SAMPLES = 960; // 20 ms at 48 kHz
 const OPUS_BITRATE = 256_000; // Full-band transparent stereo quality
-const encoderSupportCache = new Map<string, boolean>();
-
-/**
- * AudioWorklet processor source that packs 20 ms (960-sample) stereo float32 planar frames
- * off the main renderer thread, avoiding ScriptProcessorNode's main-thread jank and 42 ms delay.
- */
-const PCM_WORKLET_SOURCE = `
-class LanCastAudioWorklet extends AudioWorkletProcessor {
-  constructor() {
-    super();
-    this.frameSize = ${OPUS_FRAME_SAMPLES};
-    this.left = new Float32Array(this.frameSize);
-    this.right = new Float32Array(this.frameSize);
-    this.offset = 0;
-  }
-  process(inputs) {
-    const input = inputs[0];
-    if (!input || input.length === 0) return true;
-    const ch0 = input[0];
-    if (!ch0) return true;
-    const ch1 = input.length > 1 && input[1] ? input[1] : ch0;
-    let i = 0;
-    while (i < ch0.length) {
-      const take = Math.min(ch0.length - i, this.frameSize - this.offset);
-      this.left.set(ch0.subarray(i, i + take), this.offset);
-      this.right.set(ch1.subarray(i, i + take), this.offset);
-      this.offset += take;
-      i += take;
-      if (this.offset === this.frameSize) {
-        const planar = new Float32Array(this.frameSize * 2);
-        planar.set(this.left, 0);
-        planar.set(this.right, this.frameSize);
-        this.port.postMessage(planar, [planar.buffer]);
-        this.offset = 0;
-      }
-    }
-    return true;
-  }
-}
-registerProcessor("lancast-audio-worklet", LanCastAudioWorklet);
-`;
 
 export interface CaptureStats {
   sentFrames: number;
@@ -172,36 +57,6 @@ export interface CaptureSession {
   takeStats(): CaptureStats;
   /** Stops capture/encoding. Pass disconnect=false when hot-swapping capture settings mid-session. */
   stop(disconnect?: boolean): Promise<void>;
-}
-
-function planarFloatToPcm16(planar: Float32Array, frames: number): Uint8Array {
-  const pcm = new Uint8Array(frames * 4);
-  const view = new DataView(pcm.buffer);
-  for (let index = 0; index < frames; index++) {
-    const l = Math.max(-1, Math.min(1, planar[index]));
-    const r = Math.max(-1, Math.min(1, planar[frames + index]));
-    view.setInt16(index * 4, Math.round(l * (l < 0 ? 32768 : 32767)), true);
-    view.setInt16(index * 4 + 2, Math.round(r * (r < 0 ? 32768 : 32767)), true);
-  }
-  return pcm;
-}
-
-function planarFloatToPcm24(planar: Float32Array, frames: number): Uint8Array {
-  const pcm = new Uint8Array(frames * 6);
-  for (let index = 0; index < frames; index++) {
-    const l = Math.max(-1, Math.min(1, planar[index]));
-    const r = Math.max(-1, Math.min(1, planar[frames + index]));
-    const li = Math.round(l * (l < 0 ? 8_388_608 : 8_388_607));
-    const ri = Math.round(r * (r < 0 ? 8_388_608 : 8_388_607));
-    const base = index * 6;
-    pcm[base] = li & 0xff;
-    pcm[base + 1] = (li >> 8) & 0xff;
-    pcm[base + 2] = (li >> 16) & 0xff;
-    pcm[base + 3] = ri & 0xff;
-    pcm[base + 4] = (ri >> 8) & 0xff;
-    pcm[base + 5] = (ri >> 16) & 0xff;
-  }
-  return pcm;
 }
 
 /** Capture and encode loop. It is started only from the user's Start Casting action. */
@@ -386,48 +241,12 @@ export async function startCapture(
     return context;
   };
 
-  let selectedConfig: EncoderConfigLike | null = null;
-  let selectedCodec: VideoCodecName = "h264";
   // Capture is 8-bit SDR (Electron desktop capture, sRGB canvas), so the stream is always SDR.
   // Asking for HDR10 would only tag SDR pixels as PQ on the TV. See ROADMAP.md.
   const hdrMode = "sdr" as const;
-  search: for (const codec of codecCandidates(settings.codec, receiverCodecs, hdrMode)) {
-    const accelerations = codec === "h264" ? (["prefer-hardware", "prefer-software"] as const) : (["prefer-hardware"] as const);
-    for (const codecStr of codecStrings(codec, settings.resolution, settings.fps, hdrMode)) {
-      const baseConfig: Omit<EncoderConfigLike, "hardwareAcceleration"> = {
-        codec: codecStr,
-        width: frameWidth,
-        height: frameHeight,
-        bitrate: Math.round(settings.bitrateMbps * 1_000_000),
-        framerate: settings.fps,
-        latencyMode: settings.lowLatency ? "realtime" : "quality",
-        bitrateMode: settings.lowLatency ? "constant" : "variable",
-        ...(codec === "h265" ? { hevc: { format: "annexb" as const } } : codec === "h264" ? { avc: { format: "annexb" as const } } : {}),
-      };
-      for (const hardwareAcceleration of accelerations) {
-        const candidate = { ...baseConfig, hardwareAcceleration };
-        const cacheKey = `${candidate.codec}|${candidate.width}x${candidate.height}|${candidate.framerate}|${candidate.latencyMode}|${candidate.bitrateMode}|${hardwareAcceleration}`;
-        const cached = encoderSupportCache.get(cacheKey);
-        if (cached === true) {
-          selectedConfig = candidate;
-          selectedCodec = codec;
-          break search;
-        }
-        if (cached === false) continue;
-        try {
-          const supported = (await Encoder.isConfigSupported(candidate)).supported;
-          encoderSupportCache.set(cacheKey, supported);
-          if (supported) {
-            selectedConfig = candidate;
-            selectedCodec = codec;
-            break search;
-          }
-        } catch {
-          encoderSupportCache.set(cacheKey, false);
-        }
-      }
-    }
-  }
+  const selection = await selectVideoEncoderConfig(Encoder, settings, receiverCodecs, frameWidth, frameHeight, hdrMode);
+  const selectedConfig = selection?.config ?? null;
+  let selectedCodec: VideoCodecName = selection?.codec ?? "h264";
   if (!selectedConfig) {
     releaseCapture();
     throw new Error("No supported hardware or software video encoder is available in this environment.");
