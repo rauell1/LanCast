@@ -6,7 +6,7 @@ function context(overrides: Partial<PaletteContext> = {}): PaletteContext {
   const noop = () => undefined;
   return {
     appMode: "sender", setAppMode: noop, casting: false, paused: false, captureReady: true, selectedSourceId: "screen:1",
-    settings: initialSettings, settingsRef: { current: initialSettings }, status: initialStatus, lanServer: null, telemetry: [],
+    settings: initialSettings, status: initialStatus, lanServer: null, telemetry: [],
     testingNetwork: false, showDrmHelp: false, setShowDrmHelp: noop, showLanTools: false, setShowLanTools: noop,
     onSettingsChange: noop, beginCasting: noop, stopCasting: noop, togglePause: noop, toggleCastMute: noop, requestKeyframe: noop,
     scanLanNow: noop, runNetworkTest: noop, exportPerfLog: noop, copyDiagnostics: noop, handleToggleLanServer: noop,

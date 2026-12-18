@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { matchAutoProfile } from "../shared/autoProfiles";
 import { describeHidEvent, type HidInputEvent } from "../shared/hidInput";
 import { parsePairingUri } from "../shared/qrPairing";
@@ -117,8 +117,11 @@ export default function App() {
   const autoConnectTriedRef = useRef(false);
   const smokeModeRef = useRef(false);
   const lastTvUnderrunsRef = useRef(0);
-  settingsRef.current = settings;
-  selectedSourceRef.current = selectedSourceId;
+  // Handlers and timers read the latest committed values through these refs.
+  useLayoutEffect(() => {
+    settingsRef.current = settings;
+    selectedSourceRef.current = selectedSourceId;
+  }, [settings, selectedSourceId]);
 
   useEffect(() => {
     try { window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings)); } catch { /* Ignore */ }
@@ -163,11 +166,10 @@ export default function App() {
   useEffect(() => {
     if (swappingRef.current) return;
     let active = true;
-    setCaptureReady(false);
-    if (selectedSourceId === TEST_PATTERN_SOURCE_ID) {
-      setCaptureReady(true);
-      return;
-    }
+    // Capture must be prepared again for the new source or audio choice; the test pattern needs none.
+    // oxlint-disable-next-line react/set-state-in-effect -- readiness tracks the external capture setup
+    setCaptureReady(selectedSourceId === TEST_PATTERN_SOURCE_ID);
+    if (selectedSourceId === TEST_PATTERN_SOURCE_ID) return;
     if (selectedSourceId) {
       void window.lancast.capture.prepare(selectedSourceId, settings.systemAudio, settings.audioRouting)
         .then(() => { if (active) setCaptureReady(true); })
@@ -298,6 +300,11 @@ export default function App() {
       const previous = statusRef.current;
       statusRef.current = next;
       setStatus(next);
+      // Relay the TV's own black-screen diagnosis so the person at the PC sees it too.
+      if (captureRef.current && next.tvStats?.videoHealth !== previous.tvStats?.videoHealth) {
+        const message = tvHealthNotice(next.tvStats?.videoHealth);
+        if (message) setNotice(message);
+      }
       if (next.paired && next.epoch !== previous.epoch) {
         void refreshTrusted();
         if (next.receiverId && next.receiverId !== previous.receiverId) {
@@ -355,6 +362,7 @@ export default function App() {
     void window.lancast.system.getAppPrefs().then((prefs) => setAppPrefs(prefs)).catch(() => undefined);
     void window.lancast.lanWebReceiver?.getState().then((state) => setLanServer(state)).catch(() => undefined);
     void window.lancast.capture.getCapabilities?.().then((caps) => setNativeCapabilities(caps)).catch(() => undefined);
+    // oxlint-disable-next-line react/set-state-in-effect -- async IPC: state is set when the reply arrives
     void refreshSources();
     void refreshAdb();
     void refreshTrusted();
@@ -366,7 +374,7 @@ export default function App() {
 
   // Smooth live audio meter while casting (only triggers React state update when level moves meaningfully).
   useEffect(() => {
-    if (!casting || !audioActive) { setAudioLevel(0); return; }
+    if (!casting || !audioActive) return;
     const timer = window.setInterval(() => {
       const next = captureRef.current?.audioLevel ?? 0;
       setAudioLevel((prev) => (Math.abs(next - prev) > 0.02 ? next : prev));
@@ -650,6 +658,7 @@ export default function App() {
       applyStreamInfo(describeStream(stream, settingsRef.current));
       setTelemetry([]);
       setPaused(false);
+      setElapsedSeconds(0);
       setCasting(true);
       if (settingsRef.current.systemAudio && !stream.audioAvailable) setNotice("Video is casting, but the system did not provide loopback audio. You can continue video-only or check audio capture settings.");
     } catch (error) {
@@ -662,16 +671,9 @@ export default function App() {
     if (smokeModeRef.current && notice) console.log(`[notice] ${notice}`);
   }, [notice]);
 
-  // Relay the TV's own black-screen diagnosis so the person at the PC sees it too.
-  const tvVideoHealth = status.tvStats?.videoHealth;
-  const lastTvVideoHealthRef = useRef(tvVideoHealth);
-  useEffect(() => {
-    if (tvVideoHealth === lastTvVideoHealthRef.current) return;
-    lastTvVideoHealthRef.current = tvVideoHealth;
-    if (!casting) return;
-    const message = tvHealthNotice(tvVideoHealth);
-    if (message) setNotice(message);
-  }, [tvVideoHealth, casting]);
+  const connectOnLaunch = useEffectEvent((host: string, port: number, overrides?: { pin?: string }) => {
+    void connectToHost(host, port, overrides);
+  });
 
   // Packaged-app smoke test: pair with the local fake TV and cast the test pattern (see electron/smokeTest.ts).
   useEffect(() => {
@@ -681,10 +683,9 @@ export default function App() {
       smokeModeRef.current = true;
       autoConnectTriedRef.current = true;
       setSelectedSourceId(TEST_PATTERN_SOURCE_ID);
-      void connectToHost(target.host, target.port, { pin: target.pin });
+      connectOnLaunch(target.host, target.port, { pin: target.pin });
     }).catch(() => undefined);
     return () => { active = false; };
-    // Runs once on launch; connectToHost reads live state through refs.
   }, []);
 
   // Auto-connect to a trusted discovered TV (or last remembered TV) on launch.
@@ -693,7 +694,8 @@ export default function App() {
     const target = autoConnectTarget(devices, trusted, lastTarget);
     if (!target) return;
     autoConnectTriedRef.current = true;
-    void connectToHost(target.host, target.port);
+    // oxlint-disable-next-line react/set-state-in-effect -- starting a connection is the external effect here
+    connectOnLaunch(target.host, target.port);
   }, [settings.autoStart, devices, trusted, lastTarget, busy, status.connected, status.reconnecting]);
 
   // Auto-start casting in high quality as soon as paired and capture is ready.
@@ -779,10 +781,7 @@ export default function App() {
 
   // Live session duration timer while casting
   useEffect(() => {
-    if (!casting) {
-      setElapsedSeconds(0);
-      return;
-    }
+    if (!casting) return;
     const timer = window.setInterval(() => {
       setElapsedSeconds((sec) => sec + 1);
     }, 1_000);
@@ -848,6 +847,7 @@ export default function App() {
 
   // Built on every render: memoising it on a partial dependency list left the actions holding
   // stale state (Copy diagnostics reported old telemetry once the 120-point buffer was full).
+  // oxlint-disable-next-line react/refs -- builds handlers that read refs when run, not during render
   const paletteCommands = buildPaletteCommands({
     appMode,
     beginCasting,
@@ -867,7 +867,6 @@ export default function App() {
     setShowDrmHelp,
     setShowLanTools,
     settings,
-    settingsRef,
     showDrmHelp,
     showLanTools,
     status,
@@ -1019,8 +1018,8 @@ export default function App() {
               isCasting={casting}
               paused={paused}
               liveBitrate={liveBitrate}
-              elapsedSeconds={elapsedSeconds}
-              audioLevel={audioLevel}
+              elapsedSeconds={casting ? elapsedSeconds : 0}
+              audioLevel={casting && audioActive ? audioLevel : 0}
               audioActive={audioActive}
               onStart={() => void beginCasting()}
               onStop={() => void stopCasting()}
@@ -1052,7 +1051,7 @@ export default function App() {
                 settings={settings}
                 casting={casting}
                 paused={paused}
-                elapsedSeconds={elapsedSeconds}
+                elapsedSeconds={casting ? elapsedSeconds : 0}
                 activeCodec={activeCodec}
                 activeAudioCodec={activeAudioCodec}
                 activePipeline={activePipeline}

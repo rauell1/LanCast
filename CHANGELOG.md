@@ -2,6 +2,11 @@
 
 All notable changes to LanCast are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+- **The sender has no lint warnings, and CI now fails on new ones** (`oxlint --deny-warnings`). Errors that wrap another error keep it as `cause`, so logs show the original failure. The launch auto-connect always uses the current PIN and settings (`useEffectEvent`). Settings refs are updated after each render commits instead of during render. The command palette mounts fresh each time it opens instead of resetting itself in effects. Four warnings that are false positives or intended effects are suppressed in place, each with its reason.
+
 ## [2.0.6] 2026-12-18
 
 ### Security

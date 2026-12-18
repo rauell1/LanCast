@@ -11,7 +11,9 @@
     "react/refs": "warn",
     "react/preserve-manual-memoization": "warn",
     "eslint/no-unmodified-loop-condition": "off",
-    "import/default": "off"
+    "import/default": "off",
+    "import/no-unassigned-import": ["warn", { "allow": ["**/*.css"] }],
+    "eslint/no-underscore-dangle": ["warn", { "allow": ["__dirname"] }]
   },
   "ignorePatterns": ["dist", "dist-electron", "release", "node_modules"]
 }
