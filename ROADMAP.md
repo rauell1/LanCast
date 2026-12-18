@@ -1,0 +1,61 @@
+# Roadmap
+
+<div align="justify">
+
+This is what is planned for LanCast, and what is not finished yet. The README's [Not finished yet](README.md#not-finished-yet) list says which features users can rely on today. When an item ships, move it to `CHANGELOG.md` and delete it here.
+
+</div>
+
+## Finish the features announced in 2.0
+
+<div align="justify">
+
+The 2.0 release notes announced these, but only the groundwork is in place. Each item lists what already exists and what is still missing.
+
+</div>
+
+1. **Remote input from the TV to the PC.**
+   - *Exists:* the encrypted `HID_INPUT` message (`PROTOCOL.md`), Android gamepad forwarding (`MainActivity.kt`), and decoding and rate limiting on the PC (`electron/hidInjector.ts`).
+   - *Missing:* actually applying the events on the PC: a native `SendInput` bridge for mouse and keyboard and a ViGEmBus client for gamepads.
+   - *Before release:* a security review, because a paired TV could then control the PC. Keep it opt-in, keep it visible while active, and add a one-key kill switch.
+2. **Extend the desktop to the TV (virtual display).**
+   - *Exists:* IDD driver detection (`electron/virtualDisplay.ts`).
+   - *Missing:* creating a virtual monitor at the TV's resolution, capturing it, and removing it cleanly when casting stops.
+3. **Per-app audio.**
+   - *Exists:* the `audioRouting: "app-only"` setting and the `capture:listAudioApps` IPC.
+   - *Missing:* WASAPI process loopback (Windows 10 2004 and newer) in a native module. The Electron main process also ignores `audioRouting` today (`capture:prepare`).
+4. **Native DXGI / Windows Graphics Capture engine.**
+   - *Exists:* the `captureEngine` setting.
+   - *Missing:* the native engine itself. Build it only if measurements show it beats Electron capture on latency or GPU load.
+5. **Clock-synchronised Multi-TV playback.**
+   - *Exists:* sending one encoded stream to several TVs (`electron/multiCastManager.ts`).
+   - *Missing:* a shared playout clock, so every TV presents each frame at the same moment and stays in step.
+
+## Reliability
+
+<div align="justify">
+
+The 2.0.2 to 2.0.4 releases all fixed black-screen bugs, and tests did not catch any of them before release. These items aim to catch that kind of failure in CI instead.
+
+</div>
+
+- **Smoke test the packaged app in CI.** Launch the built Windows, macOS and Linux packages against `tests/fakeReceiver.ts` and check that video frames arrive. The `file://` worker failure fixed in 2.0.3 only happened in packaged builds.
+- **Android instrumented and JVM tests** for `VideoFramePacer`, `UdpMediaReceiver` NACK and FEC recovery, and audio clock drift correction.
+- **Black-screen diagnostics on the TV.** When packets arrive but no frames decode, the TV should say so on screen and offer to switch to TCP.
+- **One-click "Copy diagnostics"** in the sender, built on the existing performance log export.
+
+## Security
+
+- Review the network surface added in 2.0: the LAN HTTP/SSE server and phone remote on `:8991`, `CLIPBOARD_SYNC`, `MEDIA_DROP` (including APK delivery), and `HID_INPUT`.
+
+## Code health
+
+- Split `windows-sender/src/encoder.ts` and `App.tsx` into focused modules, and split `MainActivity.kt` into a ViewModel and services.
+- Add ESLint, and ktlint or detekt, to CI.
+- Windows code signing for every release, so SmartScreen stops warning.
+
+<div align="justify">
+
+The 1.3 performance brief this roadmap replaces is kept in [`archive/LANCAST_NEXT_PROMPT.md`](archive/LANCAST_NEXT_PROMPT.md). Releases 1.3.0 to 1.5.0 covered most of it.
+
+</div>

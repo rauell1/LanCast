@@ -17,10 +17,8 @@ import { startCapture, type CaptureSession } from "./encoder";
 import { applyTvProfile, saveTvProfile } from "./tvProfiles";
 import {
   TEST_PATTERN_SOURCE_ID,
-  VIRTUAL_DISPLAY_SOURCE_ID,
   type AdbDevice,
   type AppPrefs,
-  type AudioAppTarget,
   type AudioChannels,
   type AudioRoutingMode,
   type CaptureEngine,
@@ -40,7 +38,6 @@ import {
   TrustedReceiver,
   UpdateCheckResult,
   UpdateProgress,
-  type VirtualDisplayState,
 } from "./types";
 
 const SETTINGS_STORAGE_KEY = "lancast.settings.v1";
@@ -88,14 +85,6 @@ const initialStatus: CastStatus = {
   connectedReceivers: [],
 };
 
-const initialVirtualDisplay: VirtualDisplayState = {
-  enabled: false,
-  width: 1920,
-  height: 1080,
-  refreshHz: 60,
-  driverAvailable: true,
-  statusMessage: "Extended wireless display ready",
-};
 
 const REMOTE_BITRATE_STEP_MBPS = 2;
 
@@ -135,14 +124,13 @@ function loadSavedSettings(): StreamSettings {
     const hdrMode: HdrMode = parsed.hdrMode === "hdr10" ? "hdr10" : "sdr";
     const audioChannels: AudioChannels = parsed.audioChannels === 8 ? 8 : parsed.audioChannels === 6 ? 6 : 2;
     const systemAudio = typeof parsed.systemAudio === "boolean" ? parsed.systemAudio : initialSettings.systemAudio;
+    // Per-app audio and a native DXGI capture engine are not implemented yet, so older saved
+    // "app-only" and "dxgi-native" choices fall back to what LanCast really does.
     const audioRouting: AudioRoutingMode =
-      parsed.audioRouting === "app-only" || parsed.audioRouting === "system" || parsed.audioRouting === "off"
+      parsed.audioRouting === "system" || parsed.audioRouting === "off"
         ? parsed.audioRouting
         : systemAudio ? "system" : "off";
-    const captureEngine: CaptureEngine =
-      parsed.captureEngine === "dxgi-native" || parsed.captureEngine === "webcodecs" || parsed.captureEngine === "auto"
-        ? parsed.captureEngine
-        : "auto";
+    const captureEngine: CaptureEngine = parsed.captureEngine === "webcodecs" ? "webcodecs" : "auto";
     return {
       resolution,
       fps,
@@ -192,7 +180,6 @@ export default function App() {
   const [settings, setSettings] = useState<StreamSettings>(loadSavedSettings);
   const [lastTarget, setLastTarget] = useState<LastTarget | null>(loadLastTarget);
   const [status, setStatus] = useState(initialStatus);
-  const [virtualDisplay, setVirtualDisplay] = useState<VirtualDisplayState>(initialVirtualDisplay);
   const [hidEvents, setHidEvents] = useState<string[]>([]);
   const [adbDevices, setAdbDevices] = useState<AdbDevice[]>([]);
   const [selectedAdbSerial, setSelectedAdbSerial] = useState("");
@@ -226,7 +213,6 @@ export default function App() {
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [lanServer, setLanServer] = useState<LanWebReceiverState | null>(null);
   const [nativeCapabilities, setNativeCapabilities] = useState<NativeCaptureCapabilities | null>(null);
-  const [audioApps, setAudioApps] = useState<AudioAppTarget[]>([]);
   const [clipboardHistory, setClipboardHistory] = useState<ClipboardHistoryEntry[]>([]);
   const [activeAutoProfile, setActiveAutoProfile] = useState<string | null>(null);
 
@@ -334,13 +320,11 @@ export default function App() {
       );
       setAudioActive(stream.audioAvailable);
       setActivePipeline(
-        nextSettings.captureEngine === "dxgi-native"
-          ? "DXGI Native Zero-Copy"
-          : stream.capturePipeline === "worker"
-            ? "Off-Thread Worker GPU"
-            : stream.capturePipeline === "direct"
-              ? "Direct GPU TrackProcessor"
-              : "Video fallback",
+        stream.capturePipeline === "worker"
+          ? "Off-Thread Worker GPU"
+          : stream.capturePipeline === "direct"
+            ? "Direct GPU TrackProcessor"
+            : "Video fallback",
       );
       setPaused(stream.paused);
       setNotice("");
@@ -493,10 +477,8 @@ export default function App() {
     });
     void window.lancast.system.getPowerState().then((battery) => setOnBattery(battery)).catch(() => undefined);
     void window.lancast.system.getAppPrefs().then((prefs) => setAppPrefs(prefs)).catch(() => undefined);
-    void window.lancast.virtualDisplay?.getState().then((state) => setVirtualDisplay(state)).catch(() => undefined);
     void window.lancast.lanWebReceiver?.getState().then((state) => setLanServer(state)).catch(() => undefined);
     void window.lancast.capture.getCapabilities?.().then((caps) => setNativeCapabilities(caps)).catch(() => undefined);
-    void window.lancast.capture.listAudioApps?.().then((apps) => setAudioApps(apps)).catch(() => undefined);
     void refreshSources();
     void refreshAdb();
     void refreshTrusted();
@@ -680,34 +662,6 @@ export default function App() {
     }
   };
 
-  const handleToggleVirtualDisplay = async (enabled: boolean) => {
-    if (!window.lancast.virtualDisplay) {
-      setNotice("Virtual wireless display requires the Windows desktop driver.");
-      return;
-    }
-    const res = settingsRef.current.resolution;
-    const width = res === 2160 ? 3840 : res === 1440 ? 2560 : res === 1080 ? 1920 : 1280;
-    const height = res === 2160 ? 2160 : res === 1440 ? 1440 : res === 1080 ? 1080 : 720;
-    try {
-      const nextState = await window.lancast.virtualDisplay.setExtended(enabled, width, height, settingsRef.current.fps);
-      setVirtualDisplay(nextState);
-      const nextSources = await window.lancast.sources.list();
-      setSources(nextSources);
-      if (enabled && nextState.enabled && nextSources.some((s) => s.id === VIRTUAL_DISPLAY_SOURCE_ID)) {
-        onSelectSource(VIRTUAL_DISPLAY_SOURCE_ID);
-        setNotice(nextState.statusMessage);
-      } else if (enabled && !nextState.enabled) {
-        setNotice(nextState.statusMessage);
-      } else if (!enabled && selectedSourceRef.current === VIRTUAL_DISPLAY_SOURCE_ID) {
-        const fallback = nextSources.find((s) => s.kind === "screen")?.id ?? nextSources[0]?.id ?? "";
-        if (fallback) onSelectSource(fallback);
-        setNotice("Extended wireless display turned off.");
-      }
-    } catch (error) {
-      setNotice(`Virtual display error: ${messageOf(error)}`);
-    }
-  };
-
   const saveLastTarget = (host: string, port: number, name: string) => {
     if (host === "127.0.0.1") return;
     const entry: LastTarget = { host, port, name };
@@ -773,7 +727,7 @@ export default function App() {
         transport: settingsRef.current.transport ?? "auto",
         mac: device.mac,
       });
-      setNotice(`Added ${result.receiverName} to synced Multi-TV cast.`);
+      setNotice(`Added ${result.receiverName} to the Multi-TV cast.`);
     } catch (error) {
       setNotice(`Could not add TV: ${messageOf(error)}`);
     } finally {
@@ -905,13 +859,11 @@ export default function App() {
       );
       setAudioActive(stream.audioAvailable);
       setActivePipeline(
-        settingsRef.current.captureEngine === "dxgi-native"
-          ? "DXGI Native Zero-Copy"
-          : stream.capturePipeline === "worker"
-            ? "Off-Thread Worker GPU"
-            : stream.capturePipeline === "direct"
-              ? "Direct GPU TrackProcessor"
-              : "Video fallback",
+        stream.capturePipeline === "worker"
+          ? "Off-Thread Worker GPU"
+          : stream.capturePipeline === "direct"
+            ? "Direct GPU TrackProcessor"
+            : "Video fallback",
       );
       setTelemetry([]);
       setPaused(false);
@@ -1139,13 +1091,6 @@ export default function App() {
         run: requestKeyframe,
       },
       {
-        id: "virtual-display",
-        label: virtualDisplay.enabled ? "Disable 2nd wireless monitor" : "Extend TV as 2nd wireless monitor",
-        category: "Stream",
-        keywords: "virtual display monitor extend screen",
-        run: () => void handleToggleVirtualDisplay(!virtualDisplay.enabled),
-      },
-      {
         id: "preset-smooth",
         label: "Apply Smooth (Default) preset",
         category: "Quality",
@@ -1251,7 +1196,6 @@ export default function App() {
       toggleCastMute,
       togglePause,
       stopCasting,
-      virtualDisplay.enabled,
     ],
   );
 
@@ -1537,8 +1481,6 @@ export default function App() {
               onSelectSource={onSelectSource}
               settings={settings}
               onSettingsChange={onSettingsChange}
-              virtualDisplay={virtualDisplay}
-              onToggleVirtualDisplay={(enabled) => void handleToggleVirtualDisplay(enabled)}
               isPaired={status.paired}
               captureReady={captureReady}
               isCasting={casting}
@@ -1570,7 +1512,6 @@ export default function App() {
                   void window.lancast.system.setAppPrefs(patch).then((next) => setAppPrefs(next)).catch(() => undefined);
                 }}
                 nativeCapabilities={nativeCapabilities}
-                audioApps={audioApps}
                 activeAutoProfile={activeAutoProfile}
               />
               <div className="live-status panel">
@@ -1616,9 +1557,9 @@ export default function App() {
                   </div>
                 )}
                 {settings.allowRemoteInput && (
-                  <div className="hid-monitor" aria-label="Two-way HID input monitor">
+                  <div className="hid-monitor" aria-label="Remote input preview">
                     <div className="subheading" style={{ marginBottom: 4 }}>
-                      <span>Remote Input (HID) active</span>
+                      <span>Remote input preview (not applied to this PC)</span>
                       <button
                         className="text-button"
                         onClick={() =>
@@ -1635,7 +1576,7 @@ export default function App() {
                           })
                         }
                       >
-                        Test Gamepad HID
+                        Test event
                       </button>
                     </div>
                     <div className="hid-feed-list">

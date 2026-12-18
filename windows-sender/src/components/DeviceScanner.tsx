@@ -194,7 +194,7 @@ export function DeviceScanner(props: Props) {
           <div className="subheading">
             <span>
               {props.connectedReceivers.length > 1
-                ? `Synced Multi-TV (${props.connectedReceivers.length})`
+                ? `Multi-TV (${props.connectedReceivers.length})`
                 : "Connected now"}
             </span>
             <span className="active-text-state">Encrypted</span>

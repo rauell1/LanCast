@@ -240,7 +240,7 @@ export function WebReceiverView({ onQuickPairUri, onEmitHid, lanServerUrl }: Pro
               </div>
 
               <div className="receiver-cap-line">
-                UDP + XOR-FEC · AES-256-GCM · HDR10 10-bit · 5.1 / 7.1 Audio · Two-Way HID
+                UDP + XOR-FEC · AES-256-GCM · HDR10 10-bit · 5.1 / 7.1 Audio
               </div>
 
               <div className="receiver-action-row">
@@ -350,8 +350,8 @@ export function WebReceiverView({ onQuickPairUri, onEmitHid, lanServerUrl }: Pro
       <div className="panel receiver-hid-card">
         <div className="panel-heading" style={{ marginBottom: 12 }}>
           <div>
-            <span className="section-kicker">Two-Way Remote Input · HID_INPUT</span>
-            <h2>Interactive Trackpad, Keyboard &amp; Gamepad Bridge</h2>
+            <span className="section-kicker">Remote Input Preview · HID_INPUT</span>
+            <h2>Trackpad, Keyboard &amp; Gamepad (preview: shown on the PC, not applied yet)</h2>
           </div>
           <span className="muted-meta mono-num" data-testid="hid-last-packet">
             {lastHidSent ? `#${hidPacketCount} · ${lastHidSent}` : "Drag trackpad, type keys, or tap gamepad controls"}

@@ -5,7 +5,6 @@ import {
   type AudioRoutingMode,
   type CaptureSource,
   type StreamSettings,
-  type VirtualDisplayState,
 } from "../types";
 
 interface Props {
@@ -14,8 +13,6 @@ interface Props {
   onSelectSource: (id: string) => void;
   settings: StreamSettings;
   onSettingsChange: (settings: StreamSettings) => void;
-  virtualDisplay: VirtualDisplayState;
-  onToggleVirtualDisplay: (enabled: boolean) => void;
   isPaired: boolean;
   captureReady: boolean;
   isCasting: boolean;
@@ -35,7 +32,6 @@ interface Props {
 
 const audioModes: Array<{ value: AudioRoutingMode; label: string }> = [
   { value: "system", label: "System (TV only)" },
-  { value: "app-only", label: "Selected app only" },
   { value: "off", label: "Audio off" },
 ];
 
@@ -45,7 +41,9 @@ export function SourcePicker(props: Props) {
   const [tab, setTab] = useState<"screen" | "window">("screen");
   const [query, setQuery] = useState("");
 
-  const audioRouting: AudioRoutingMode = props.settings.audioRouting ?? (props.settings.systemAudio ? "system" : "off");
+  // Per-app capture is not implemented, so an old "app-only" choice is treated as system audio.
+  const savedRouting = props.settings.audioRouting ?? (props.settings.systemAudio ? "system" : "off");
+  const audioRouting: AudioRoutingMode = savedRouting === "app-only" ? "system" : savedRouting;
   const setAudioRouting = (mode: AudioRoutingMode) => {
     props.onSettingsChange({
       ...props.settings,
@@ -100,28 +98,6 @@ export function SourcePicker(props: Props) {
           App windows ({windows.length})
         </button>
       </div>
-
-      {tab === "screen" && (
-        <label className={`toggle-row virtual-display-card ${props.virtualDisplay.enabled ? "is-active" : ""}`}>
-          <div className="toggle-copy">
-            <strong>Extend TV as 2nd wireless monitor</strong>
-            <span>
-              {props.virtualDisplay.enabled
-                ? `Active · ${props.virtualDisplay.width}×${props.virtualDisplay.height} @ ${props.virtualDisplay.refreshHz} Hz virtual display`
-                : "Create a virtual monitor so you can drag windows to your TV"}
-            </span>
-          </div>
-          <span className="switch">
-            <input
-              type="checkbox"
-              checked={props.virtualDisplay.enabled}
-              onChange={(event) => props.onToggleVirtualDisplay(event.target.checked)}
-              aria-label="Extend TV as 2nd wireless monitor"
-            />
-            <span className="switch-track" />
-          </span>
-        </label>
-      )}
 
       {tab === "window" && (
         <div className="window-toolbar">
@@ -215,11 +191,7 @@ export function SourcePicker(props: Props) {
         <div className="subheading" style={{ marginBottom: 6 }}>
           <span>Audio routing</span>
           <span className="muted-meta">
-            {audioRouting === "app-only"
-              ? "Process Loopback"
-              : audioRouting === "system"
-                ? "TV only"
-                : "Muted"}
+            {audioRouting === "system" ? "TV only" : "Muted"}
           </span>
         </div>
         <div className="segmented-control" role="group" aria-label="Audio routing mode">
@@ -234,13 +206,11 @@ export function SourcePicker(props: Props) {
           ))}
         </div>
         <div className="audio-caption">
-          {audioRouting === "app-only"
-            ? "Casts only the chosen app’s audio so system notifications stay private."
-            : audioRouting === "system"
-              ? props.isCasting && props.audioActive
-                ? "Playing on TV (laptop speakers muted)."
-                : "Sends Windows system audio to TV while muting local speakers."
-              : "Video only · audio stays on your PC."}
+          {audioRouting === "system"
+            ? props.isCasting && props.audioActive
+              ? "Playing on TV (laptop speakers muted). All PC sounds, including notifications, are sent."
+              : "Sends all Windows system audio, including notifications, to the TV while muting local speakers."
+            : "Video only · audio stays on your PC."}
         </div>
         {props.isCasting && props.audioActive && (
           <div className="audio-meter" style={{ marginTop: 8 }} aria-label="Live audio transmission level">

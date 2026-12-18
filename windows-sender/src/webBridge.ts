@@ -155,8 +155,8 @@ export interface WebBridgeOptions {
 
 /**
  * Browser fallback implementation of window.lancast supporting Protocol v3:
- * UDP+FEC transport, Multi-TV broadcast, Virtual Wireless Display, WoL/CEC wake,
- * HID gamepad/keyboard/mouse forwarding, and Zero-Install Web Receiver sync.
+ * UDP+FEC transport, Multi-TV broadcast, WoL/CEC wake, HID input preview,
+ * and Zero-Install Web Receiver sync.
  */
 export function createWebBridge(options: WebBridgeOptions = {}): LanCastApi {
   const storage = getSafeStorage(options.storage);
@@ -373,7 +373,7 @@ export function createWebBridge(options: WebBridgeOptions = {}): LanCastApi {
     epoch += 1;
 
     const multiLabel = connectedReceivers.length > 1
-      ? `${connectedReceivers.length} TVs synced (${connectedReceivers.map((r) => r.name).join(" + ")})`
+      ? `${connectedReceivers.length} TVs (${connectedReceivers.map((r) => r.name).join(" + ")})`
       : `${receiverName} (${host}:${request.port})`;
 
     emitStatus({
@@ -587,26 +587,23 @@ export function createWebBridge(options: WebBridgeOptions = {}): LanCastApi {
     capture: {
       prepare: async () => undefined,
       getCapabilities: async (): Promise<NativeCaptureCapabilities> => ({
-        platform: "win32",
-        videoBackend: "DXGI / Windows Graphics Capture",
-        audioBackend: "WASAPI Process Loopback",
-        perAppAudioSupported: true,
+        platform: "browser",
+        videoBackend: "Browser screen capture + WebCodecs",
+        audioBackend: "Browser tab/system audio",
+        perAppAudioSupported: false,
         virtualDisplayDriver: {
-          installed: true,
-          driverName: "Windows IDD Virtual Display",
-          setupHint: "Ready to extend your desktop wirelessly at 1080p / 4K.",
+          installed: false,
+          driverName: "Not available yet",
+          setupHint: "Extending the desktop to the TV is planned.",
         },
         gamepadBackend: {
-          driverName: "ViGEmBus (XInput)",
-          installed: true,
-          setupHint: "Android TV Bluetooth controllers map directly to XInput slots #1–#4.",
+          driverName: "Not available yet",
+          installed: false,
+          setupHint: "Remote input from the TV is shown as a preview only; it does not control this PC yet.",
         },
       }),
       listAudioApps: async (): Promise<AudioAppTarget[]> => [
-        { id: "system", name: "All System Audio (Master Loopback)", category: "system" },
-        { id: "browser", name: "Browser (Chrome / Edge)", category: "browser" },
-        { id: "media", name: "Media Player (VLC / MPV)", category: "media" },
-        { id: "game", name: "Steam / Active Game", category: "game" },
+        { id: "system", name: "All system audio", category: "system" },
       ],
     },
     discovery: {
