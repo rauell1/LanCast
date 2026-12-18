@@ -64,7 +64,7 @@ export function CommandPalette({ open, commands, onClose }: Props) {
             className="palette-input"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Type a command or preset (e.g. Cinema HDR10, Scan, Pause, Web Receiver)…"
+            placeholder="Type a command or preset (e.g. Cinema, Scan, Pause, Web Receiver)…"
             aria-label="Filter LanCast commands"
             onKeyDown={(e) => {
               if (e.key === "Escape") {

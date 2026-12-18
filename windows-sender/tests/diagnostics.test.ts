@@ -9,7 +9,7 @@ const status: CastStatus = {
   latencyMs: 4.25,
   backPressure: false,
   socketBufferedBytes: 1200,
-  tvStats: { p95JitterMs: 2.5, decodeMs: 3.1, videoQueueDepth: 1, audioBufferMs: 60, audioUnderruns: 0, droppedFrames: 2, decodedFrames: 900 },
+  tvStats: { videoHealth: "NOT_DECODING", p95JitterMs: 2.5, decodeMs: 3.1, videoQueueDepth: 1, audioBufferMs: 60, audioUnderruns: 0, droppedFrames: 2, decodedFrames: 900 },
   reconnecting: false,
   epoch: 1,
   receiverId: "receiver-secret-id-1234",
@@ -60,6 +60,7 @@ describe("buildDiagnostics", () => {
     expect(report).toContain("Sent FPS 59.0 · capture FPS 60.0 · encode 6.0 ms");
     expect(report).toContain("Dropped frames: encoder queue 1 · pending IPC 0 · back pressure 2");
     expect(report).toContain("Decoded 900 · dropped 2 · jitter p95 2.5 ms");
+    expect(report).toContain("Picture: NOT_DECODING");
   });
 
   it("never includes the TV's name, ID or address", () => {

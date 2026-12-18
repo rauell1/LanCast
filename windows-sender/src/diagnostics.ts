@@ -65,6 +65,7 @@ export function buildDiagnostics(input: DiagnosticsInput): string {
       ? `Decoded ${tv.decodedFrames ?? "n/a"} · dropped ${tv.droppedFrames} · jitter p95 ${round(tv.p95JitterMs)} ms · decode ${round(tv.decodeMs)} ms · queue ${tv.videoQueueDepth} · audio buffer ${tv.audioBufferMs} ms · underruns ${tv.audioUnderruns}`
       : "No stats from the TV yet",
   ];
+  if (tv?.videoHealth) lines.push(`Picture: ${tv.videoHealth}`);
   if (input.notice) lines.push("", "[Last message]", redact(input.notice));
   return lines.join("\n");
 }
