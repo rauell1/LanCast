@@ -885,6 +885,20 @@ export default function App() {
     if (smokeModeRef.current && notice) console.log(`[notice] ${notice}`);
   }, [notice]);
 
+  // Relay the TV's own black-screen diagnosis so the person at the PC sees it too.
+  const tvVideoHealth = status.tvStats?.videoHealth;
+  const lastTvVideoHealthRef = useRef(tvVideoHealth);
+  useEffect(() => {
+    if (tvVideoHealth === lastTvVideoHealthRef.current) return;
+    lastTvVideoHealthRef.current = tvVideoHealth;
+    if (!casting) return;
+    if (tvVideoHealth === "NO_VIDEO_ARRIVING") {
+      setNotice("The TV is connected but says no video is reaching it. Try TCP under Media transport, or reconnect.");
+    } else if (tvVideoHealth === "NOT_DECODING") {
+      setNotice("The TV is receiving video but can't decode it. Try H.264 as the video codec, or a lower resolution or bitrate.");
+    }
+  }, [tvVideoHealth, casting]);
+
   // Packaged-app smoke test: pair with the local fake TV and cast the test pattern (see electron/smokeTest.ts).
   useEffect(() => {
     let active = true;
