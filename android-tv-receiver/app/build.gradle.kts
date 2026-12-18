@@ -86,6 +86,7 @@ dependencies {
 
 detekt {
     buildUponDefaultConfig = true
+    config.setFrom(file("detekt.yml"))
     // Findings that existed when detekt was added; new code must not add to them.
     baseline = file("detekt-baseline.xml")
     source.setFrom("src/main/java", "src/test/java")
