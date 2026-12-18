@@ -6,7 +6,20 @@ import type { UpdateCheckResult, UpdateProgress } from "../src/types";
 const REPO = "rauell1/LanCast";
 const RELEASES_PAGE = `https://github.com/${REPO}/releases`;
 const LATEST_RELEASE_API = `https://api.github.com/repos/${REPO}/releases/latest`;
-const TRUSTED_DOWNLOAD_PREFIX = `https://github.com/${REPO}/releases/download/`;
+
+/**
+ * True only when `url`, after the URL parser resolves `..`, `%2e` and the like, is https on
+ * `origin` with a path under `pathPrefix`. A raw `startsWith` check is not enough:
+ * `.../releases/download/../../../other/repo/...` passes it but fetches another repository.
+ */
+export function isTrustedUrl(url: string, origin: string, pathPrefix: string): boolean {
+  if (typeof url !== "string" || url.includes(String.fromCharCode(92)) || ["%2e", "%2f", "%5c"].some((encoded) => url.toLowerCase().includes(encoded))) return false;
+  let parsed: URL;
+  try { parsed = new URL(url); } catch { return false; }
+  return parsed.protocol === "https:" && parsed.origin === origin && !parsed.username && !parsed.password && parsed.pathname.startsWith(pathPrefix);
+}
+
+const isTrustedDownloadUrl = (url: string) => isTrustedUrl(url, "https://github.com", `/${REPO}/releases/download/`);
 const MAX_INSTALLER_BYTES = 250 * 1024 * 1024;
 
 export function parseSemver(version: string): [number, number, number] | null {
@@ -43,7 +56,7 @@ function pickWindowsAsset(assets: unknown): { name: string; url: string } | null
       typeof asset.name === "string" &&
       matcher(asset.name) &&
       typeof asset.browser_download_url === "string" &&
-      asset.browser_download_url.startsWith(TRUSTED_DOWNLOAD_PREFIX),
+      isTrustedDownloadUrl(asset.browser_download_url),
     );
     if (match) return { name: match.name as string, url: match.browser_download_url as string };
   }
@@ -130,7 +143,7 @@ export async function downloadReleaseAsset(
   onProgress: (progress: UpdateProgress) => void = () => undefined,
   fetchImpl: typeof fetch = fetch,
 ): Promise<string> {
-  if (!downloadUrl.startsWith(TRUSTED_DOWNLOAD_PREFIX)) {
+  if (!isTrustedDownloadUrl(downloadUrl)) {
     throw new Error("Update download URL is not from the official LanCast GitHub Releases.");
   }
   const safeName = (assetName || "LanCast-Update.exe").replace(/[^A-Za-z0-9._-]/g, "_");

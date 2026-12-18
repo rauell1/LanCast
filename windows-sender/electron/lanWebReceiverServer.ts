@@ -1,3 +1,4 @@
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import http, { type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import os from "node:os";
 import { encodeHidEvent, type HidInputEvent } from "../shared/hidInput";
@@ -22,6 +23,15 @@ export interface LanWebReceiverCallbacks {
 }
 
 const MAX_BODY_BYTES = 16 * 1024;
+/** Wrong-token attempts allowed per client address before it is locked out for [LOCKOUT_MS]. */
+const MAX_AUTH_FAILURES = 10;
+const LOCKOUT_MS = 60_000;
+const SECURITY_HEADERS = {
+  "Cache-Control": "no-store",
+  "Referrer-Policy": "no-referrer",
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+} as const;
 
 function detectLanIp(): string {
   const nets = os.networkInterfaces();
@@ -46,8 +56,16 @@ function isLocalClientAddress(remoteAddress: string | undefined): boolean {
   return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
 }
 
-function generateAccessToken(): string {
-  return String(100000 + Math.floor(Math.random() * 900000));
+/** 128-bit random token. It is only ever shown in the PC app (link and QR code). */
+export function generateAccessToken(): string {
+  return randomBytes(16).toString("base64url");
+}
+
+function tokensMatch(candidate: unknown, expected: string): boolean {
+  if (typeof candidate !== "string") return false;
+  const a = Buffer.from(candidate);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
@@ -120,8 +138,8 @@ function renderReceiverHtml(token: string, mode: "receiver" | "remote"): string 
       </div>
     </section>
     <section class="card">
-      <div class="meta" style="margin-bottom:8px">Wireless Trackpad — drag to move PC cursor, tap to click</div>
-      <div class="pad" id="trackpad">Drag here to control PC cursor</div>
+      <div class="meta" style="margin-bottom:8px">Trackpad preview: LanCast on the PC shows these events, but they do not move the cursor yet.</div>
+      <div class="pad" id="trackpad">Drag here (preview)</div>
       <div class="row" style="margin-top:10px">
         <button onclick="sendClick(1)">Left Click</button>
         <button onclick="sendClick(2)">Right Click</button>
@@ -166,6 +184,7 @@ export class LanWebReceiverServer {
   private port = 8991;
   private hostIp = detectLanIp();
   private accessToken = generateAccessToken();
+  private readonly authFailures = new Map<string, { count: number; lockedUntil: number }>();
 
   constructor(private readonly callbacks: LanWebReceiverCallbacks) {}
 
@@ -187,6 +206,7 @@ export class LanWebReceiverServer {
     if (this.server) return this.getState();
     this.hostIp = detectLanIp();
     this.accessToken = generateAccessToken();
+    this.authFailures.clear();
 
     const srv = http.createServer((req, res) => {
       void this.handleRequest(req, res);
@@ -227,9 +247,29 @@ export class LanWebReceiverServer {
   }
 
   private isAuthorized(req: IncomingMessage, url: URL): boolean {
-    const headerToken = req.headers["x-lancast-token"];
-    const queryToken = url.searchParams.get("token");
-    return headerToken === this.accessToken || queryToken === this.accessToken;
+    return tokensMatch(req.headers["x-lancast-token"], this.accessToken) || tokensMatch(url.searchParams.get("token"), this.accessToken);
+  }
+
+  /** Checks the token, and locks out an address after repeated wrong tokens. Sends the error itself. */
+  private authorize(req: IncomingMessage, res: ServerResponse, url: URL): boolean {
+    const client = (req.socket.remoteAddress ?? "").replace(/^::ffff:/, "");
+    const now = Date.now();
+    const record = this.authFailures.get(client);
+    if (record && record.lockedUntil > now) {
+      res.writeHead(429, { "Content-Type": "text/plain", "Retry-After": String(Math.ceil((record.lockedUntil - now) / 1000)), ...SECURITY_HEADERS });
+      res.end("Too many wrong tokens. Try again in a minute.");
+      return false;
+    }
+    if (this.isAuthorized(req, url)) {
+      this.authFailures.delete(client);
+      return true;
+    }
+    // An expired lockout starts the count again; otherwise failures add up.
+    const count = (record && record.lockedUntil === 0 ? record.count : 0) + 1;
+    this.authFailures.set(client, { count, lockedUntil: count >= MAX_AUTH_FAILURES ? now + LOCKOUT_MS : 0 });
+    res.writeHead(401, { "Content-Type": "text/plain; charset=utf-8", ...SECURITY_HEADERS });
+    res.end("Open this page from the link or QR code in LanCast on your PC.");
+    return false;
   }
 
   private async handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -241,29 +281,23 @@ export class LanWebReceiverServer {
 
     const url = new URL(req.url ?? "/", `http://localhost:${this.port}`);
     if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/remote")) {
+      // The page embeds the token, so it must never be served without it.
+      if (!this.authorize(req, res, url)) return;
       const mode = url.pathname === "/remote" ? "remote" : "receiver";
-      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", ...SECURITY_HEADERS });
       res.end(renderReceiverHtml(this.accessToken, mode));
       return;
     }
 
     if (req.method === "GET" && url.pathname === "/api/status") {
-      if (!this.isAuthorized(req, url)) {
-        res.writeHead(401, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "Unauthorized" }));
-        return;
-      }
+      if (!this.authorize(req, res, url)) return;
       res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
       res.end(JSON.stringify(this.callbacks.getStatusSnapshot()));
       return;
     }
 
     if (req.method === "GET" && url.pathname === "/api/events") {
-      if (!this.isAuthorized(req, url)) {
-        res.writeHead(401, { "Content-Type": "text/plain" });
-        res.end("Unauthorized");
-        return;
-      }
+      if (!this.authorize(req, res, url)) return;
       res.writeHead(200, {
         "Content-Type": "text/event-stream",
         "Cache-Control": "no-cache",
@@ -276,11 +310,7 @@ export class LanWebReceiverServer {
     }
 
     if (req.method === "POST" && url.pathname === "/api/control") {
-      if (!this.isAuthorized(req, url)) {
-        res.writeHead(401, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "Unauthorized" }));
-        return;
-      }
+      if (!this.authorize(req, res, url)) return;
       try {
         const body = await readJsonBody(req);
         const action = typeof body.action === "string" ? body.action : "";
@@ -300,11 +330,7 @@ export class LanWebReceiverServer {
     }
 
     if (req.method === "POST" && url.pathname === "/api/hid") {
-      if (!this.isAuthorized(req, url)) {
-        res.writeHead(401, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "Unauthorized" }));
-        return;
-      }
+      if (!this.authorize(req, res, url)) return;
       try {
         const body = await readJsonBody(req);
         const event = parseHidBody(body);
@@ -324,11 +350,7 @@ export class LanWebReceiverServer {
     }
 
     if (req.method === "POST" && url.pathname === "/api/clipboard") {
-      if (!this.isAuthorized(req, url)) {
-        res.writeHead(401, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "Unauthorized" }));
-        return;
-      }
+      if (!this.authorize(req, res, url)) return;
       try {
         const body = await readJsonBody(req);
         const text = typeof body.text === "string" ? body.text.slice(0, 16_384) : "";

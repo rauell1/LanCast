@@ -30,6 +30,9 @@ The 2.0 release notes announced these, but only the groundwork is in place. Each
 5. **Clock-synchronised Multi-TV playback.**
    - *Exists:* sending one encoded stream to several TVs (`electron/multiCastManager.ts`).
    - *Missing:* a shared playout clock, so every TV presents each frame at the same moment and stays in step.
+6. **Media and APK drop to the TV.**
+   - *Exists:* the `MEDIA_DROP` message, which carries only a file name, type and size.
+   - *Missing:* sending the file itself and doing something with it on the TV. The drop card was removed from the PC app until then.
 
 ## Reliability
 
@@ -44,7 +47,8 @@ The 2.0.2 to 2.0.4 releases all fixed black-screen bugs, and tests did not catch
 
 ## Security
 
-- Review the network surface added in 2.0: the LAN HTTP/SSE server and phone remote on `:8991`, `CLIPBOARD_SYNC`, `MEDIA_DROP` (including APK delivery), and `HID_INPUT`.
+- Reviewed in December 2026 (see `CHANGELOG.md`): the `:8991` page no longer leaks its token, tokens are 128-bit with a lockout, and update and link URLs are checked after normalisation. `HID_INPUT` needs a fresh review before remote input is allowed to control the PC (item 1).
+- Verify update downloads against `SHA256SUMS.txt` from the same release before running them.
 
 ## Code health
 

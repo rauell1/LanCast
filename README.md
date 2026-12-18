@@ -33,6 +33,7 @@ Some 2.0 release notes described these as shipped, but they are not working yet.
 - **Extend the desktop to the TV (virtual display).** The sender can detect an installed Windows IDD virtual display driver but does not create or capture a virtual monitor. Cast a display or window instead.
 - **Per-app audio.** Only whole-system audio is captured, so notifications and other sounds go to the TV too.
 - **Native DXGI capture engine.** Capture always uses Electron desktop capture with WebCodecs encoding.
+- **Media and APK drop.** Only the file's name and size were ever sent to the TV, never the file, so the drop card has been removed for now.
 - **Clock-synchronised Multi-TV playback.** Multi-TV sends the same stream to every TV, but each TV keeps its own playback clock.
 
 ## Download

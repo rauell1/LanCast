@@ -7,6 +7,15 @@ All notable changes to LanCast are listed here. Versions follow [Semantic Versio
 ### Added
 - **Copy diagnostics** (next to the telemetry chart, and in `Ctrl+K`): copies a short plain-text report for bug reports, covering the app and OS version, connection and transport, stream settings, the last 10 seconds of sender stats and the TV's stats. It leaves out the PIN, keys, trust tokens, the TV's address, name and ID, window titles, clipboard text and screen content (`src/diagnostics.ts`, unit tested).
 
+## [Unreleased]
+
+### Security
+- **The LAN web page on port 8991 gave away its own access token.** `/` and `/remote` were served to anyone on the network without a token, but the page contains the token, so any device on the same Wi-Fi could read it and then write to the PC's clipboard, pause or mute the cast, and send input events. The page now needs the token too (from the link or QR code in the PC app), tokens are 128-bit random values instead of 6-digit `Math.random()` numbers, comparisons are constant-time, an address is locked out for a minute after 10 wrong tokens, and the page sends `no-referrer`, `nosniff` and `DENY` framing headers (`lanWebReceiverServer.ts`).
+- **Update downloads and help links were checked before URL normalisation.** A URL such as `.../LanCast/releases/download/../../../other/repo/...` passed the check, but was then fetched from another repository and run as the installer. URLs are now parsed and normalised first, and encoded or backslash path tricks are refused (`updater.ts`, `main.ts`).
+
+### Changed
+- **Media / APK drop is removed from LAN Tools.** It only ever sent the file's name and size, never the file. The phone remote page now says its trackpad is a preview that doesn't move the PC cursor.
+
 ## [2.0.5] 2026-12-18
 
 ### Fixed
