@@ -16,6 +16,20 @@ import { WorkspaceHeader } from "./components/WorkspaceHeader";
 import { buildDiagnostics } from "./diagnostics";
 import { buildPaletteCommands } from "./app/paletteCommands";
 import {
+  autoConnectTarget,
+  describeStream,
+  networkAdviceFor,
+  qualityStep,
+  settingsNeedRestart,
+  steppedBitrate,
+  telemetryPoint,
+  tvHealthNotice,
+  type StreamInfo,
+} from "./app/castLogic";
+import { messageOf } from "./app/errors";
+import { useKeyboardShortcuts } from "./app/useKeyboardShortcuts";
+import { useUpdates } from "./app/useUpdates";
+import {
   initialStatus,
   LAST_TARGET_STORAGE_KEY,
   loadInitialMode,
@@ -24,15 +38,13 @@ import {
   SETTINGS_STORAGE_KEY,
 } from "./app/settingsStorage";
 import { WebReceiverView } from "./components/WebReceiverView";
-import { AdaptiveBitrateController, computeSteppedQuality } from "./adaptiveBitrate";
-import { audioCodecLabel, codecLabel } from "./codecs";
+import { AdaptiveBitrateController } from "./adaptiveBitrate";
 import { startCapture, type CaptureSession } from "./encoder";
 import { applyTvProfile, saveTvProfile } from "./tvProfiles";
 import {
   TEST_PATTERN_SOURCE_ID,
   type AdbDevice,
   type AppPrefs,
-  CaptureResolution,
   CaptureSource,
   CastStatus,
   type ClipboardHistoryEntry,
@@ -44,8 +56,6 @@ import {
   StreamSettings,
   TrayCommand,
   TrustedReceiver,
-  UpdateCheckResult,
-  UpdateProgress,
 } from "./types";
 
 const REMOTE_BITRATE_STEP_MBPS = 2;
@@ -70,10 +80,6 @@ export default function App() {
   const [captureReady, setCaptureReady] = useState(false);
   const [casting, setCasting] = useState(false);
   const [notice, setNotice] = useState("");
-  const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
-  const [updateProgress, setUpdateProgress] = useState<UpdateProgress | null>(null);
-  const [checkingUpdate, setCheckingUpdate] = useState(false);
-  const [installingUpdate, setInstallingUpdate] = useState(false);
   const [audioLevel, setAudioLevel] = useState(0);
   const [audioActive, setAudioActive] = useState(false);
   const [trusted, setTrusted] = useState<TrustedReceiver[]>([]);
@@ -97,6 +103,8 @@ export default function App() {
   const [nativeCapabilities, setNativeCapabilities] = useState<NativeCaptureCapabilities | null>(null);
   const [clipboardHistory, setClipboardHistory] = useState<ClipboardHistoryEntry[]>([]);
   const [activeAutoProfile, setActiveAutoProfile] = useState<string | null>(null);
+  const { updateResult, updateProgress, checkingUpdate, installingUpdate, checkUpdates, installUpdate, dismissUpdate } =
+    useUpdates(setNotice);
 
   const captureRef = useRef<CaptureSession | null>(null);
   const usbSerialRef = useRef<string | null>(null);
@@ -168,6 +176,23 @@ export default function App() {
     return () => { active = false; };
   }, [selectedSourceId, settings.systemAudio, settings.audioRouting]);
 
+  const applyStreamInfo = useCallback((info: StreamInfo) => {
+    setLiveBitrate(info.liveBitrate);
+    setActiveCodec(info.activeCodec);
+    setActiveAudioCodec(info.activeAudioCodec);
+    setAudioActive(info.audioActive);
+    setActivePipeline(info.activePipeline);
+  }, []);
+
+  const clearStreamInfo = useCallback(() => {
+    setLiveBitrate(null);
+    setActiveCodec(null);
+    setActiveAudioCodec(null);
+    setAudioActive(false);
+    setAudioLevel(0);
+    setActivePipeline(null);
+  }, []);
+
   const hotSwapCapture = useCallback(async (nextSourceId: string, nextSettings: StreamSettings, keepController = false) => {
     const previous = captureRef.current;
     if (!previous || !statusRef.current.paired || swappingRef.current || !nextSourceId) return;
@@ -194,36 +219,17 @@ export default function App() {
       if (!keepController) {
         controllerRef.current = nextSettings.adaptive ? new AdaptiveBitrateController(nextSettings.bitrateMbps) : null;
       }
-      setLiveBitrate(stream.bitrateMbps);
-      setActiveCodec(codecLabel(stream.codec, nextSettings.hdrMode ?? "sdr"));
-      setActiveAudioCodec(
-        stream.audioAvailable
-          ? audioCodecLabel(stream.audioCodec, stream.opusBitrateKbps, nextSettings.audioChannels ?? 2)
-          : "Video only",
-      );
-      setAudioActive(stream.audioAvailable);
-      setActivePipeline(
-        stream.capturePipeline === "worker"
-          ? "Off-Thread Worker GPU"
-          : stream.capturePipeline === "direct"
-            ? "Direct GPU TrackProcessor"
-            : "Video fallback",
-      );
+      applyStreamInfo(describeStream(stream, nextSettings));
       setPaused(stream.paused);
       setNotice("");
     } catch (error) {
       setCasting(false);
-      setLiveBitrate(null);
-      setActiveCodec(null);
-      setActiveAudioCodec(null);
-      setAudioActive(false);
-      setAudioLevel(0);
-      setActivePipeline(null);
+      clearStreamInfo();
       setNotice(`Could not switch source: ${messageOf(error)}`);
     } finally {
       swappingRef.current = false;
     }
-  }, []);
+  }, [applyStreamInfo, clearStreamInfo]);
 
   const stopCasting = useCallback(async () => {
     userStoppedRef.current = true;
@@ -231,19 +237,14 @@ export default function App() {
     captureRef.current = null;
     controllerRef.current = null;
     setCasting(false);
-    setLiveBitrate(null);
-    setActiveCodec(null);
-    setActiveAudioCodec(null);
-    setAudioActive(false);
-    setAudioLevel(0);
-    setActivePipeline(null);
+    clearStreamInfo();
     setTelemetry([]);
     setPaused(false);
     try {
       if (current) await current.stop(true);
       else await window.lancast.cast.disconnect();
     } catch (error) { setNotice(`Disconnect: ${messageOf(error)}`); }
-  }, []);
+  }, [clearStreamInfo]);
 
   const togglePause = useCallback(() => {
     const capture = captureRef.current;
@@ -285,8 +286,8 @@ export default function App() {
       return;
     }
     const delta = action === "quality-up" ? REMOTE_BITRATE_STEP_MBPS : -REMOTE_BITRATE_STEP_MBPS;
-    const bitrateMbps = Math.min(100, Math.max(2, current.bitrateMbps + delta));
-    if (bitrateMbps === current.bitrateMbps) return;
+    const bitrateMbps = steppedBitrate(current.bitrateMbps, delta);
+    if (bitrateMbps === null) return;
     setSettings({ ...current, bitrateMbps });
     applyMaxBitrate(bitrateMbps);
     setNotice(`TV remote set the maximum bitrate to ${bitrateMbps} Mbps.`);
@@ -311,12 +312,7 @@ export default function App() {
         captureRef.current = null;
         controllerRef.current = null;
         setCasting(false);
-        setLiveBitrate(null);
-        setActiveCodec(null);
-        setActiveAudioCodec(null);
-        setAudioActive(false);
-        setAudioLevel(0);
-        setActivePipeline(null);
+        clearStreamInfo();
         setTelemetry([]);
         setPaused(false);
         void current.stop(false);
@@ -345,9 +341,6 @@ export default function App() {
       if (command === "toggle-pause") togglePause();
       else if (command === "stop-casting") void stopCasting();
     });
-    const stopUpdateProgress = window.lancast.system.onUpdateProgress((progress) => {
-      setUpdateProgress(progress);
-    });
     const stopPowerState = window.lancast.system.onPowerState((battery) => {
       setOnBattery(battery);
     });
@@ -368,12 +361,8 @@ export default function App() {
     // Kick off a fast known-host/LAN scan on startup using the last known TV IP if available.
     const saved = loadLastTarget();
     if (saved?.host) void window.lancast.discovery.scanNow([saved.host]).catch(() => undefined);
-    // Silently check GitHub Releases on startup so updates surface automatically.
-    void window.lancast.system.checkForUpdates()
-      .then((result) => { if (result.updateAvailable) setUpdateResult(result); })
-      .catch(() => undefined);
-    return () => { stopStatus(); stopDiscovery(); stopControl(); stopHid?.(); stopTray(); stopUpdateProgress(); stopPowerState(); stopClipboard?.(); };
-  }, [refreshSources, refreshAdb, refreshTrusted, handleRemote, togglePause, stopCasting]);
+    return () => { stopStatus(); stopDiscovery(); stopControl(); stopHid?.(); stopTray(); stopPowerState(); stopClipboard?.(); };
+  }, [refreshSources, refreshAdb, refreshTrusted, handleRemote, togglePause, stopCasting, clearStreamInfo]);
 
   // Smooth live audio meter while casting (only triggers React state update when level moves meaningfully).
   useEffect(() => {
@@ -397,26 +386,8 @@ export default function App() {
       if (smokeModeRef.current) {
         console.log(`[smoke] pipeline=${capture.capturePipeline} codec=${capture.codec} ${JSON.stringify(stats)}`);
       }
-      const bitrateBps = Math.max(100_000, capture.bitrateMbps * 1_000_000);
-      const socketQueueMs = (current.socketBufferedBytes * 8 / bitrateBps) * 1_000;
-      setTelemetry((prev) => {
-        const nextPoint: TelemetryPoint = {
-          tsMs: Date.now(),
-          bitrateMbps: capture.bitrateMbps,
-          latencyMs: current.latencyMs,
-          fps: stats.sentFrames,
-          captureFps: stats.captureFrames,
-          encodeMs: stats.encodeMs,
-          encoderQueue: stats.encoderQueue,
-          socketQueueMs,
-          audioPacketsPerSec: stats.audioPackets,
-          dropped: stats.droppedFrames,
-          droppedByEncoderQueue: stats.droppedByEncoderQueue,
-          droppedByPendingIpc: stats.droppedByPendingIpc,
-          droppedByBackPressure: stats.droppedByBackPressure,
-        };
-        return [...prev.slice(-119), nextPoint];
-      });
+      const point = telemetryPoint(stats, capture.bitrateMbps, current, Date.now());
+      setTelemetry((prev) => [...prev.slice(-119), point]);
       if (!controller || !current.paired || current.reconnecting || capture.paused) return;
       const tvUnderruns = current.tvStats?.audioUnderruns ?? 0;
       const tvUnderrunDelta = Math.max(0, tvUnderruns - lastTvUnderrunsRef.current);
@@ -437,20 +408,9 @@ export default function App() {
       }
       const step = controller.consumeQualityStep();
       if (step.action !== "none" && !swappingRef.current) {
-        const base = settingsRef.current;
-        const effective = computeSteppedQuality({ maxHeight: base.resolution, fps: base.fps }, step.tier);
-        const effectiveSettings: StreamSettings = {
-          ...base,
-          resolution: effective.maxHeight as CaptureResolution,
-          fps: effective.fps as StreamSettings["fps"],
-          bitrateMbps: Math.max(2, Math.round(controller.bitrateMbps)),
-        };
-        setNotice(
-          step.action === "step-down"
-            ? `Wi-Fi is congested; stepping stream down to ${effective.maxHeight}p ${effective.fps} FPS to keep audio smooth.`
-            : `Wi-Fi recovered; stepping stream back up to ${effective.maxHeight}p ${effective.fps} FPS.`,
-        );
-        void hotSwapCapture(selectedSourceRef.current, effectiveSettings, true);
+        const stepped = qualityStep(settingsRef.current, step.action, step.tier, controller.bitrateMbps);
+        setNotice(stepped.notice);
+        void hotSwapCapture(selectedSourceRef.current, stepped.settings, true);
       }
     }, 1_000);
     return () => window.clearInterval(timer);
@@ -461,17 +421,7 @@ export default function App() {
     if (next.systemAudio !== prev.systemAudio || next.audioRouting !== prev.audioRouting) setCaptureReady(false);
     setSettings(next);
     if (!captureRef.current) return;
-    const needsRestart =
-      next.resolution !== prev.resolution ||
-      next.fps !== prev.fps ||
-      next.codec !== prev.codec ||
-      next.audioCodec !== prev.audioCodec ||
-      next.systemAudio !== prev.systemAudio ||
-      next.audioRouting !== prev.audioRouting ||
-      next.audioChannels !== prev.audioChannels ||
-      next.hdrMode !== prev.hdrMode ||
-      next.captureEngine !== prev.captureEngine ||
-      next.lowLatency !== prev.lowLatency;
+    const needsRestart = settingsNeedRestart(prev, next);
     if (needsRestart) {
       void hotSwapCapture(selectedSourceRef.current, next);
       return;
@@ -687,36 +637,6 @@ export default function App() {
     finally { setBusy(false); }
   };
 
-  const checkUpdates = async () => {
-    setCheckingUpdate(true);
-    try {
-      const result = await window.lancast.system.checkForUpdates();
-      setUpdateResult(result);
-      if (!result.updateAvailable) setNotice(result.message);
-    } catch (error) {
-      setNotice(`Update check failed: ${messageOf(error)}`);
-    } finally {
-      setCheckingUpdate(false);
-    }
-  };
-
-  const installUpdate = async () => {
-    if (!updateResult?.downloadUrl) {
-      setNotice("No direct Windows installer asset was found on this release yet. Try again in a moment.");
-      return;
-    }
-    setInstallingUpdate(true);
-    setUpdateProgress({ percent: 0, downloadedBytes: 0, totalBytes: 0, status: "Starting direct download…" });
-    try {
-      const message = await window.lancast.system.installUpdate(updateResult.downloadUrl, updateResult.assetName);
-      setNotice(message);
-    } catch (error) {
-      setNotice(`Direct update failed: ${messageOf(error)}`);
-      setUpdateProgress(null);
-    } finally {
-      setInstallingUpdate(false);
-    }
-  };
 
   const beginCasting = useCallback(async () => {
     if (!selectedSourceId) { setNotice("Select a display or application window first."); return; }
@@ -727,21 +647,7 @@ export default function App() {
       const stream = await startCapture(settingsRef.current, statusRef.current.codecs, statusRef.current.audioCodecs, undefined, selectedSourceId);
       captureRef.current = stream;
       controllerRef.current = settingsRef.current.adaptive ? new AdaptiveBitrateController(settingsRef.current.bitrateMbps) : null;
-      setLiveBitrate(stream.bitrateMbps);
-      setActiveCodec(codecLabel(stream.codec, settingsRef.current.hdrMode ?? "sdr"));
-      setActiveAudioCodec(
-        stream.audioAvailable
-          ? audioCodecLabel(stream.audioCodec, stream.opusBitrateKbps, settingsRef.current.audioChannels ?? 2)
-          : "Video only",
-      );
-      setAudioActive(stream.audioAvailable);
-      setActivePipeline(
-        stream.capturePipeline === "worker"
-          ? "Off-Thread Worker GPU"
-          : stream.capturePipeline === "direct"
-            ? "Direct GPU TrackProcessor"
-            : "Video fallback",
-      );
+      applyStreamInfo(describeStream(stream, settingsRef.current));
       setTelemetry([]);
       setPaused(false);
       setCasting(true);
@@ -750,7 +656,7 @@ export default function App() {
       await window.lancast.cast.disconnect().catch(() => undefined);
       setNotice(`Could not start casting: ${messageOf(error)}`);
     }
-  }, [selectedSourceId, captureReady]);
+  }, [selectedSourceId, captureReady, applyStreamInfo]);
 
   useEffect(() => {
     if (smokeModeRef.current && notice) console.log(`[notice] ${notice}`);
@@ -763,11 +669,8 @@ export default function App() {
     if (tvVideoHealth === lastTvVideoHealthRef.current) return;
     lastTvVideoHealthRef.current = tvVideoHealth;
     if (!casting) return;
-    if (tvVideoHealth === "NO_VIDEO_ARRIVING") {
-      setNotice("The TV is connected but says no video is reaching it. Try TCP under Media transport, or reconnect.");
-    } else if (tvVideoHealth === "NOT_DECODING") {
-      setNotice("The TV is receiving video but can't decode it. Try H.264 as the video codec, or a lower resolution or bitrate.");
-    }
+    const message = tvHealthNotice(tvVideoHealth);
+    if (message) setNotice(message);
   }, [tvVideoHealth, casting]);
 
   // Packaged-app smoke test: pair with the local fake TV and cast the test pattern (see electron/smokeTest.ts).
@@ -787,12 +690,7 @@ export default function App() {
   // Auto-connect to a trusted discovered TV (or last remembered TV) on launch.
   useEffect(() => {
     if (!settings.autoStart || userStoppedRef.current || autoConnectTriedRef.current || busy || status.connected || status.reconnecting) return;
-    const trustedDevice = devices.find((d) => d.receiverId && trusted.some((t) => t.receiverId === d.receiverId));
-    const target = trustedDevice
-      ? { host: trustedDevice.ip, port: trustedDevice.port }
-      : lastTarget && trusted.length > 0
-        ? { host: lastTarget.host, port: lastTarget.port }
-        : null;
+    const target = autoConnectTarget(devices, trusted, lastTarget);
     if (!target) return;
     autoConnectTriedRef.current = true;
     void connectToHost(target.host, target.port);
@@ -870,25 +768,7 @@ export default function App() {
       return;
     }
     const avgMs = samples.reduce((a, b) => a + b, 0) / samples.length;
-    if (avgMs < 8) {
-      setNetworkAdvice({
-        label: "Apply Best quality",
-        summary: `Fast local link (${avgMs.toFixed(1)} ms one-way). Recommended: 1080p 60 FPS at 28 Mbps.`,
-        patch: { resolution: 1080, fps: 60, bitrateMbps: 28, lowLatency: false, adaptive: true, codec: "auto", audioCodec: "opus" },
-      });
-    } else if (avgMs < 20) {
-      setNetworkAdvice({
-        label: "Apply Smooth",
-        summary: `Good Wi-Fi link (${avgMs.toFixed(1)} ms one-way). Recommended: 1080p 60 FPS at 14 Mbps adaptive.`,
-        patch: { resolution: 1080, fps: 60, bitrateMbps: 14, lowLatency: false, adaptive: true, codec: "auto", audioCodec: "opus" },
-      });
-    } else {
-      setNetworkAdvice({
-        label: "Apply Weak Wi-Fi",
-        summary: `High Wi-Fi latency (${avgMs.toFixed(1)} ms one-way). Recommended: 720p 30 FPS at 6 Mbps adaptive.`,
-        patch: { resolution: 720, fps: 30, bitrateMbps: 6, lowLatency: false, adaptive: true, codec: "auto", audioCodec: "opus" },
-      });
-    }
+    setNetworkAdvice(networkAdviceFor(avgMs));
   };
 
   const pairedDeviceName = status.receiverName ?? devices.find((device) => device.id === selectedDeviceId)?.name;
@@ -934,8 +814,8 @@ export default function App() {
   const stepBitrate = useCallback(
     (deltaMbps: number) => {
       const current = settingsRef.current;
-      const bitrateMbps = Math.min(100, Math.max(2, current.bitrateMbps + deltaMbps));
-      if (bitrateMbps === current.bitrateMbps) return;
+      const bitrateMbps = steppedBitrate(current.bitrateMbps, deltaMbps);
+      if (bitrateMbps === null) return;
       setSettings({ ...current, bitrateMbps });
       applyMaxBitrate(bitrateMbps);
       setNotice(`Live bitrate cap set to ${bitrateMbps} Mbps.`);
@@ -943,41 +823,13 @@ export default function App() {
     [applyMaxBitrate],
   );
 
-  // Global keyboard shortcuts (Ctrl+K Command Palette, Ctrl+Shift+P Pause, M Mute, K Keyframe, ? Help)
-  useEffect(() => {
-    const onGlobalKey = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      const inEditable = Boolean(
-        target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable),
-      );
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        setShowMoreMenu(false);
-        setShowPalette((open) => !open);
-        return;
-      }
-      if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === "p") {
-        if (captureRef.current) {
-          event.preventDefault();
-          togglePause();
-        }
-        return;
-      }
-      if (inEditable || event.ctrlKey || event.metaKey || event.altKey) return;
-      if (event.key === "?") {
-        event.preventDefault();
-        setShowPalette(true);
-      } else if (event.key.toLowerCase() === "m" && captureRef.current) {
-        event.preventDefault();
-        toggleCastMute();
-      } else if (event.key.toLowerCase() === "k" && captureRef.current) {
-        event.preventDefault();
-        requestKeyframe();
-      }
-    };
-    window.addEventListener("keydown", onGlobalKey);
-    return () => window.removeEventListener("keydown", onGlobalKey);
-  }, [togglePause, toggleCastMute, requestKeyframe]);
+  const isCasting = useCallback(() => Boolean(captureRef.current), []);
+  const togglePalette = useCallback(() => {
+    setShowMoreMenu(false);
+    setShowPalette((open) => !open);
+  }, []);
+  const openPalette = useCallback(() => setShowPalette(true), []);
+  useKeyboardShortcuts({ isCasting, togglePalette, openPalette, togglePause, toggleMute: toggleCastMute, requestKeyframe });
 
   // Sample gamepad packet for the remote input preview: shows the feed works without a TV.
   const sendTestHidEvent = () => {
@@ -1069,10 +921,7 @@ export default function App() {
         progress={updateProgress}
         installing={installingUpdate}
         onInstall={() => void installUpdate()}
-        onDismiss={() => {
-          setUpdateResult(null);
-          setUpdateProgress(null);
-        }}
+        onDismiss={dismissUpdate}
       />
 
       {appMode === "receiver" ? (
@@ -1248,6 +1097,3 @@ export default function App() {
   );
 }
 
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
