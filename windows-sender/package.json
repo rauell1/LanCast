@@ -1,6 +1,6 @@
 {
   "name": "lancast-windows",
-  "version": "2.0.3",
+  "version": "2.0.1",
   "description": "Local Wi-Fi screen and audio casting sender for LanCast TV",
   "license": "MIT",
   "homepage": "https://rauell1.github.io/LanCast/",
